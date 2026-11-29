@@ -21,6 +21,6 @@
 | Cách viết trong `SKILL.md` | Công cụ Claude Code |
 | :--- | :--- |
 | "đọc tệp", "đọc trọn 1 lần" (`si_visual_translation.md`) | `Read` cả tệp |
-| "đọc theo từng đoạn" (`page_XXXX_spans.json` lớn) | `Read` với `offset`/`limit` |
-| "mở xem song song trong 1 lượt" ảnh preview trang | Nhiều lệnh `Read` trong **cùng một lượt trả lời**, mỗi lệnh một đường dẫn cụ thể, không dùng `*` |
-| "ghi tệp JSON bản dịch" (`work\translations\page_XXXX.json`) | `Write` tạo tệp JSON hoàn chỉnh cho từng trang; khi chỉnh vài mục sau QA dùng `Edit` hoặc ghi lại tệp trang đó |
+| "đọc theo từng đoạn" (`work\document_overview.txt` dài, `page_XXXX_ai.txt` hoặc `page_XXXX_spans.json`) | `Read` với `offset`/`limit` |
+| "mở xem song song trong 1 lượt" ảnh preview trang & tệp `page_XXXX_ai.txt` | Nhiều lệnh `Read` trong **cùng một lượt trả lời**, mỗi lệnh một đường dẫn cụ thể, không dùng `*` |
+| "ghi tệp tạm" (`work\glossary.md`, `work\translations\page_XXXX.json`) | `Write` tạo tệp hoàn chỉnh; khi chỉnh vài mục sau QA dùng `Edit` hoặc ghi lại tệp trang đó |

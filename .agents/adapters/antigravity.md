@@ -11,9 +11,9 @@ Bộ công cụ tệp mặc định trên Antigravity 2.0 là `read_file` / `wri
 | Cách viết trong `SKILL.md` | Công cụ Antigravity |
 | :--- | :--- |
 | "đọc tệp", "đọc trọn 1 lần", "đọc toàn bộ, không chia đoạn" | `read_file` (hoặc `view_file`) với **đường dẫn tuyệt đối**, **không** truyền `StartLine`/`EndLine` |
-| "đọc theo từng đoạn" (tệp `page_XXXX_spans.json` nhiều dòng) | `read_file` (hoặc `view_file`) với `StartLine`/`EndLine` (thêm `ByteOffset` nếu bị cắt theo ngưỡng byte) |
-| "mở xem song song trong 1 lượt" các ảnh preview trang | Nhiều lệnh `read_file` (hoặc `view_file`) gọi **cùng một lượt**, mỗi lệnh một **đường dẫn tuyệt đối** cụ thể (`<workspace>\work\previews\page_0001.jpg`...), **không** dùng ký tự đại diện `*` |
-| "ghi tệp JSON bản dịch" (`work\translations\page_XXXX.json`) | `write_file` với đường dẫn tuyệt đối và `Overwrite: true` (hoặc `write_to_file` ở bản cũ); khi sửa cục bộ 1 vài mục sau QA dùng `edit_file` (lưu ý `edit_file` thay **mọi** vị trí khớp `Target`) hoặc ghi đè lại tệp JSON của trang đó |
+| "đọc theo từng đoạn" (`work\document_overview.txt` dài, `page_XXXX_ai.txt` hoặc `page_XXXX_spans.json`) | `read_file` (hoặc `view_file`) với `StartLine`/`EndLine` (thêm `ByteOffset` nếu bị cắt theo ngưỡng byte) |
+| "mở xem song song trong 1 lượt" các ảnh preview trang & tệp `page_XXXX_ai.txt` | Nhiều lệnh `read_file` (hoặc `view_file`) gọi **cùng một lượt**, mỗi lệnh một **đường dẫn tuyệt đối** cụ thể (`<workspace>\work\previews\page_0001.jpg`, `<workspace>\work\pages\page_0001_ai.txt`...), **không** dùng ký tự đại diện `*` |
+| "ghi tệp tạm" (`work\glossary.md`, `work\translations\page_XXXX.json`) | `write_file` với đường dẫn tuyệt đối và `Overwrite: true` (hoặc `write_to_file` ở bản cũ); khi sửa cục bộ 1 vài mục sau QA dùng `edit_file` (lưu ý `edit_file` thay **mọi** vị trí khớp `Target`) hoặc ghi đè lại tệp JSON của trang đó |
 
 - **Đường dẫn tuyệt đối bắt buộc:** `read_file`, `write_file` và `edit_file` từ chối đường dẫn tương đối — luôn ghép từ `Active Workspaces` / `Command Working Directory` trong `<user_information>` (chỉ tham số truyền vào PowerShell qua `run_command` mới dùng đường dẫn tương đối như `work`).
 - **Giới hạn hiện tại của `read_file` (`view_file`):** khoảng 800 dòng / 46 KB (`46080` byte) mỗi lần gọi; `read_file` tôn trọng `StartLine`/`EndLine` ngay từ lần mở đầu tiên. Tệp chỉ dẫn `si_visual_translation.md` nằm gọn trong giới hạn này nên đọc trọn được trong 1 lần.

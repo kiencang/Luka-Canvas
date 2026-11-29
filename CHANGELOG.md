@@ -4,6 +4,17 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+### Added & Improved
+- **Toàn cảnh tài liệu & Nhất quán thuật ngữ (`work\document_overview.txt` + `work\glossary.md`):**
+  - `prepare_engine.py` & `cli.py`: xuất thêm tệp văn bản tiếng Anh sạch, không tọa độ `work\document_overview.txt` (có tự nhận diện thứ tự đọc 2 cột và lọc nhiễu số/OCR) và in dòng `Wrote overview -> ...`.
+  - `SKILL.md`: bổ sung **Bước 1b** yêu cầu Agent đọc `work\document_overview.txt` và chốt bảng thuật ngữ & văn phong `work\glossary.md` trước khi dịch cụm trang đầu tiên.
+- **Góc nhìn gọn cho AI (`work\pages\page_XXXX_ai.txt`, giảm ~20× dung lượng / token đầu vào):**
+  - `prepare_engine.py`: xuất tệp rút gọn 1 dòng/span `page_XXXX_ai.txt` bỏ vỏ JSON và các ô số liệu/mã có chữ số, **giữ nguyên 100% mã ID gốc `S...`** (không đánh số lại) và giữ nguyên vẹn `page_XXXX_spans.json` cho `render_engine.py` tra tọa độ chuẩn tới 0 pixel; luôn giữ lại các từ thuần chữ cái IN HOA (như `TOTAL`, `PRICE`, `SCOPE`) để không ẩn nhầm tiêu đề.
+- **Nâng cấp sâu chất lượng dịch thuật (`si_visual_translation.md`):**
+  - Kế thừa bộ chuẩn ngữ nghĩa & văn phong từ `luka-loop` (ưu tiên chính xác ý nghĩa & tiếng Việt tự nhiên, tư duy 2 pha dịch trọn câu/đoạn trước khi gom `span_ids`, tái cấu trúc cú pháp có kiểm soát, giữ thang mức khẳng định/nhân quả/rào đón/biên logic, xử lý câu vắt trang, khử gạch nối cuối dòng và ví dụ đối chiếu *few-shot*).
+- `AGENTS.md`, `.agents/adapters/{antigravity,claude-code}.md`, `tests/test_cli.py`: cập nhật quy tắc an toàn prompt-injection cho các tệp mới, ánh xạ công cụ và bổ sung bài kiểm thử hồi quy (`32/32` Python `unittest` PASS).
+
 ## [0.1.1] - 2026-11-29
 ### Fixed & Improved
 - `ocr_parser.py`: dùng `csv.QUOTE_NONE` khi đọc Tesseract TSV để không bị nuốt hàng trăm span khi văn bản có dấu ngoặc kép `"` (ví dụ cỡ ren `1/8"`, `1/4"`); mở rộng bộ nhận diện mã linh kiện/ren (`Rc1/8`, `F-ACQ12LB`, `CMSG`, `SPCC`) và ký tự đơn lẻ.

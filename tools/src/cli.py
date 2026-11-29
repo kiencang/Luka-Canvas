@@ -147,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         total = manifest["total_pages"]
         print(f"Prepared {n_prep}/{total} page(s) -> {abs_work}")
         print(f"Wrote manifest -> {abs_work / 'manifest.json'}")
+        if manifest.get("overview_txt"):
+            print(f"Wrote overview -> {manifest['overview_txt']}")
         for pinfo in manifest["pages"]:
             warn = f" | OCR_WARNING: {pinfo['ocr_warning']}" if pinfo.get("ocr_warning") else ""
             print(

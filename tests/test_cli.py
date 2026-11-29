@@ -55,7 +55,16 @@ class TestCli(unittest.TestCase):
             out = buf.getvalue()
             self.assertIn("Resolved PDF ->", out)
             self.assertIn("Prepared 1/1 page(s) ->", out)
+            self.assertIn("Wrote overview ->", out)
             self.assertIn("mode=digital", out)
+
+            manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+            overview_path = Path(manifest["overview_txt"])
+            ai_txt_path = Path(manifest["pages"][0]["ai_spans_txt"])
+            self.assertTrue(overview_path.is_file())
+            self.assertTrue(ai_txt_path.is_file())
+            self.assertIn("Compact Pneumatic Cylinder Technical Manual", overview_path.read_text(encoding="utf-8"))
+            self.assertIn("Compact Pneumatic Cylinder Technical Manual", ai_txt_path.read_text(encoding="utf-8"))
 
             spans_data = json.loads((work / "pages" / "page_0001_spans.json").read_text(encoding="utf-8"))
             self.assertEqual(spans_data["mode"], "digital")
@@ -89,6 +98,43 @@ class TestCli(unittest.TestCase):
             cli.main(["--mode", "prepare", "--dpi", "10"])
         with self.assertRaises(SystemExit):
             cli.main(["--mode", "ocr-region", "--box", "100,100,50,200"])
+
+    def test_compact_ai_view_preserves_original_ids_and_two_column_overview(self) -> None:
+        from prepare_engine import _extract_page_overview_lines, format_ai_spans_txt
+
+        spans = [
+            {"id": "S1", "box": [100, 60, 1400, 110], "text": "Technical Guide", "likely_keep": False, "source": "ocr", "conf": 95.0, "style": {"bold": True, "size_px": 40, "color": "#0060AF", "rotate": 0}},
+            {"id": "S2", "box": [100, 220, 140, 240], "text": "20.5", "likely_keep": True, "source": "ocr", "conf": 96.0, "style": {"bold": False, "size_px": 15, "color": "#111111", "rotate": 0}},
+            {"id": "S3", "box": [200, 220, 320, 240], "text": "F-ACQ12LB", "likely_keep": True, "source": "ocr", "conf": 92.0, "style": {"bold": False, "size_px": 15, "color": "#111111", "rotate": 0}},
+            {"id": "S4", "box": [100, 300, 750, 325], "text": "Left paragraph one", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S5", "box": [920, 300, 1600, 325], "text": "Right paragraph five", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S6", "box": [100, 360, 750, 385], "text": "Left paragraph two", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S7", "box": [920, 360, 1600, 385], "text": "Right paragraph six", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S8", "box": [100, 420, 750, 445], "text": "Left paragraph three", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S9", "box": [920, 420, 1600, 445], "text": "Right paragraph seven", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S10", "box": [100, 480, 750, 505], "text": "Left paragraph four", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S11", "box": [920, 480, 1600, 505], "text": "Right paragraph eight", "likely_keep": False, "source": "ocr", "conf": 94.0, "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S12", "box": [100, 560, 220, 585], "text": "TOTAL", "likely_keep": True, "source": "ocr", "conf": 96.0, "style": {"bold": True, "size_px": 18, "color": "#111111", "rotate": 0}},
+            {"id": "S13", "box": [50, 620, 70, 760], "text": "Load (kg)", "likely_keep": False, "source": "native", "style": {"bold": False, "size_px": 14, "color": "#111111", "rotate": 90}},
+            {"id": "S14", "box": [600, 620, 625, 640], "text": "Fa", "likely_keep": False, "source": "ocr", "conf": 25.0, "style": {"bold": False, "size_px": 14, "color": "#111111", "rotate": 0}},
+        ]
+
+        ai_txt, shown = format_ai_spans_txt(1, 1792, 2451, "ocr", spans, spans_filename="page_0001_spans.json")
+        self.assertEqual(shown, 12)
+        self.assertNotIn("20.5", ai_txt)
+        self.assertNotIn("F-ACQ12LB", ai_txt)
+        # Exact original IDs preserved (no renumbering past omitted S2/S3)
+        self.assertIn("S1 [100,60,1400,110] 40pxB #0060AF | Technical Guide", ai_txt)
+        self.assertIn("S4 [100,300,750,325] 18px | Left paragraph one", ai_txt)
+        # Pure-alphabetic ALL-CAPS headings must NEVER be hidden
+        self.assertIn("S12 [100,560,220,585] 18pxB | TOTAL", ai_txt)
+        self.assertIn("S13 [50,620,70,760] 14px rot90 | Load (kg)", ai_txt)
+
+        # Two-column overview reads entire left column before right column, and skips low-conf OCR noise 'Fa'
+        ov_lines = _extract_page_overview_lines(spans, 1792, 2451)
+        joined = "\n".join(ov_lines)
+        self.assertNotIn("Fa", ov_lines)
+        self.assertLess(joined.index("Left paragraph four"), joined.index("Right paragraph five"))
 
 
 if __name__ == "__main__":

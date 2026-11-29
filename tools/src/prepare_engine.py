@@ -166,6 +166,185 @@ def _box_iou(a: list[int], b: list[int]) -> float:
     return inter / float(aa + ab - inter)
 
 
+def _is_safe_omit_from_ai_view(sp: dict[str, Any]) -> bool:
+    """True only for unambiguous numeric/symbol/alphanumeric-code clutter safe to omit from compact AI views.
+
+    Never omits 2+ letter pure-alphabetic words (even ALL-CAPS headings like TOTAL, PRICE, SCOPE),
+    preventing false hiding across non-catalog documents (reports, slides, invoices, contracts).
+    """
+    if not sp.get("likely_keep", False):
+        return False
+    t = (sp.get("text") or "").strip()
+    if not t or len(t) == 1:
+        return True
+    if not any(ch.isalpha() for ch in t):
+        return True
+    return any(ch.isdigit() for ch in t)
+
+
+def format_ai_spans_txt(
+    page_no: int,
+    width_px: int,
+    height_px: int,
+    mode: str,
+    spans: list[dict[str, Any]],
+    *,
+    spans_filename: str = "",
+    ocr_warning: str | None = None,
+) -> tuple[str, int]:
+    """Build a compact 1-line-per-span text view for the AI Agent while preserving exact original `S...` IDs."""
+    kept: list[dict[str, Any]] = [sp for sp in spans if not _is_safe_omit_from_ai_view(sp)]
+    total = len(spans)
+    shown = len(kept)
+    omitted = total - shown
+    src_note = f"; full JSON: {spans_filename}" if spans_filename else ""
+    warn_note = f" | OCR_WARNING: {ocr_warning}" if ocr_warning else ""
+    lines = [
+        f"# Page {page_no} | {width_px}x{height_px}px | mode={mode} | "
+        f"showing {shown}/{total} spans ({omitted} numeric/code omitted{src_note}){warn_note}"
+    ]
+    for sp in kept:
+        x1, y1, x2, y2 = sp["box"]
+        st = sp.get("style") or {}
+        sz = int(st.get("size_px") or 16)
+        bold_flag = "B" if st.get("bold") else ""
+        color = str(st.get("color") or "").upper()
+        color_part = f" {color}" if color and color not in ("#111111", "#000000", "#101010") else ""
+        rot = int(st.get("rotate") or 0) % 360
+        rot_part = f" rot{rot}" if rot else ""
+        flat_txt = " ".join(str(sp.get("text") or "").split())
+        lines.append(f"{sp['id']} [{x1},{y1},{x2},{y2}] {sz}px{bold_flag}{color_part}{rot_part} | {flat_txt}")
+    return "\n".join(lines) + "\n", shown
+
+
+def _spans_to_visual_lines(spans: list[dict[str, Any]]) -> list[str]:
+    """Group spans that share a horizontal visual baseline into readable lines."""
+    if not spans:
+        return []
+    ordered = sorted(spans, key=lambda s: ((s["box"][1] + s["box"][3]) * 0.5, s["box"][0]))
+    groups: list[list[dict[str, Any]]] = []
+    for sp in ordered:
+        cy = 0.5 * (sp["box"][1] + sp["box"][3])
+        h = max(8.0, float(sp["box"][3] - sp["box"][1]))
+        placed = False
+        for grp in reversed(groups[-4:]):
+            g_cy = sum(0.5 * (g["box"][1] + g["box"][3]) for g in grp) / len(grp)
+            g_h = max(8.0, max(float(g["box"][3] - g["box"][1]) for g in grp))
+            if abs(cy - g_cy) <= 0.55 * max(h, g_h):
+                grp.append(sp)
+                placed = True
+                break
+        if not placed:
+            groups.append([sp])
+
+    groups.sort(key=lambda grp: min(g["box"][1] for g in grp))
+    out_lines: list[str] = []
+    for grp in groups:
+        grp.sort(key=lambda g: g["box"][0])
+        parts: list[str] = []
+        prev_x2: int | None = None
+        prev_h = 16.0
+        for g in grp:
+            txt = " ".join(str(g.get("text") or "").split())
+            if not txt:
+                continue
+            if prev_x2 is not None:
+                gap = g["box"][0] - prev_x2
+                parts.append("  " if gap > max(24.0, 1.8 * prev_h) else " ")
+            parts.append(txt)
+            prev_x2 = g["box"][2]
+            prev_h = max(10.0, float(g["box"][3] - g["box"][1]))
+        line = "".join(parts).strip()
+        if line:
+            out_lines.append(line)
+    return out_lines
+
+
+def _extract_page_overview_lines(spans: list[dict[str, Any]], width_px: int, height_px: int) -> list[str]:
+    """Build clean coordinate-free reading lines for one page (column-aware for 2-column layouts)."""
+    clean: list[dict[str, Any]] = []
+    for sp in spans:
+        if _is_safe_omit_from_ai_view(sp):
+            continue
+        txt = " ".join(str(sp.get("text") or "").split())
+        if not txt:
+            continue
+        if sp.get("source") == "ocr" and float(sp.get("conf", 100.0)) < 45.0 and len(txt) <= 4:
+            continue
+        clean.append(sp)
+    if not clean:
+        return []
+
+    top_band = [sp for sp in clean if sp["box"][3] <= 0.11 * height_px]
+    bot_band = [sp for sp in clean if sp["box"][1] >= 0.93 * height_px and sp not in top_band]
+    mid_band = [sp for sp in clean if sp not in top_band and sp not in bot_band]
+
+    # Detect clean 2-column body (e.g. academic papers, manuals, multi-column instructions)
+    best_gutter: tuple[int, float, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None
+    for frac in (0.46, 0.48, 0.50, 0.52, 0.54):
+        gx = width_px * frac
+        left = [sp for sp in mid_band if sp["box"][2] <= gx + 6]
+        right = [sp for sp in mid_band if sp["box"][0] >= gx - 6 and sp not in left]
+        cross = [sp for sp in mid_band if sp not in left and sp not in right]
+        # Allow up to 2 crossing headings/banners when both columns have clear multi-line content
+        if len(left) >= 4 and len(right) >= 4 and len(cross) <= 2:
+            if best_gutter is None or len(cross) < best_gutter[0]:
+                best_gutter = (len(cross), gx, left, right, cross)
+
+    if best_gutter is not None:
+        _, _, left, right, cross = best_gutter
+        lines = _spans_to_visual_lines(top_band)
+        if cross:
+            min_col_y = min(sp["box"][1] for sp in left + right)
+            pre = [sp for sp in cross if sp["box"][1] <= min_col_y + 12]
+            post = [sp for sp in cross if sp not in pre]
+            lines.extend(_spans_to_visual_lines(pre))
+        else:
+            post = []
+        lines.extend(_spans_to_visual_lines(left))
+        lines.append("")
+        lines.extend(_spans_to_visual_lines(right))
+        if post:
+            lines.extend(_spans_to_visual_lines(post))
+        lines.extend(_spans_to_visual_lines(bot_band))
+        return lines
+
+    return _spans_to_visual_lines(clean)
+
+
+def write_document_overview(
+    work_dir: Path,
+    ordered_pages: list[dict[str, Any]],
+    *,
+    total_pages: int,
+) -> Path:
+    """Write coordinate-free `document_overview.txt` across all prepared pages for global context & glossary."""
+    overview_path = work_dir / "document_overview.txt"
+    out: list[str] = [
+        "# Document Overview (coordinate-free English text for global context & glossary)",
+        f"# Prepared pages: {len(ordered_pages)}/{total_pages}",
+        "",
+    ]
+    for pinfo in ordered_pages:
+        pno = int(pinfo["page"])
+        mode = str(pinfo.get("mode") or "unknown")
+        spans_file = Path(pinfo["spans_json"])
+        if not spans_file.is_file():
+            continue
+        payload = json.loads(spans_file.read_text(encoding="utf-8-sig"))
+        w_px = int(payload.get("width_px") or pinfo.get("width_px") or 1792)
+        h_px = int(payload.get("height_px") or pinfo.get("height_px") or 2451)
+        page_lines = _extract_page_overview_lines(payload.get("spans", []), w_px, h_px)
+        out.append(f"=== Page {pno} (mode={mode}) ===")
+        if page_lines:
+            out.extend(page_lines)
+        else:
+            out.append("(no translatable text detected)")
+        out.append("")
+    overview_path.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+    return overview_path
+
+
 def _ocr_worker(args: tuple[str, str, str, int, int, int]) -> tuple[list[dict[str, Any]], str | None]:
     """Top-level picklable worker for parallel Tesseract OCR across multiple pages."""
     png_str, exe_str, td_str, psm, timeout_s, omp_threads = args
@@ -333,6 +512,18 @@ def prepare_pdf(
         spans_path = pages_dir / f"{st['tag']}_spans.json"
         spans_path.write_text(json.dumps(spans_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        ai_txt, ai_shown = format_ai_spans_txt(
+            st["page"],
+            st["width_px"],
+            st["height_px"],
+            mode,
+            spans,
+            spans_filename=spans_path.name,
+            ocr_warning=ocr_warning,
+        )
+        ai_txt_path = pages_dir / f"{st['tag']}_ai.txt"
+        ai_txt_path.write_text(ai_txt, encoding="utf-8")
+
         manifest_pages.append({
             "page": st["page"],
             "mode": mode,
@@ -343,12 +534,14 @@ def prepare_pdf(
             "dpi": st["dpi"],
             "span_count": len(spans),
             "translatable_hint_count": sum(1 for s in spans if not s["likely_keep"]),
+            "ai_span_count": ai_shown,
             "h_barriers": len(st["h_lines"]),
             "v_barriers": len(st["v_lines"]),
             "ocr_warning": ocr_warning,
             "png": str(st["png_path"]),
             "preview": str(st["prev_path"]),
             "spans_json": str(spans_path),
+            "ai_spans_txt": str(ai_txt_path),
             "barriers_json": str(st["barriers_path"]),
         })
 
@@ -366,11 +559,15 @@ def prepare_pdf(
     for p in manifest_pages:
         existing_by_page[int(p["page"])] = p
 
+    ordered_pages = [existing_by_page[k] for k in sorted(existing_by_page)]
+    overview_path = write_document_overview(safe_work, ordered_pages, total_pages=total_pages)
+
     manifest = {
         "source_pdf": str(abs_pdf),
         "total_pages": total_pages,
         "dpi": dpi,
-        "pages": [existing_by_page[k] for k in sorted(existing_by_page)],
+        "overview_txt": str(overview_path),
+        "pages": ordered_pages,
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
