@@ -65,15 +65,17 @@ def _insert_invisible_text_layer(
         if not lines:
             continue
         n = len(lines)
-        lh = rect.height / n
-        fsize = max(4.0, min(lh * 0.8, 36.0))
         rot = int(rec.get("rotate", 0)) % 360
+        lh = (rect.width / n) if rot in (90, 270) else (rect.height / n)
+        fsize = max(4.0, min(lh * 0.85, 36.0))
+        if rec.get("size_px") is not None:
+            fsize = max(4.0, min(fsize, float(rec["size_px"]) * sy))
         for li, ln in enumerate(lines):
             if rot == 90:
-                pt = pymupdf.Point(rect.x0 + (li + 0.85) * (rect.width / n), rect.y1)
+                pt = pymupdf.Point(rect.x0 + (li + 0.85) * lh, rect.y1)
                 page.insert_text(pt, ln, fontname=fontname, fontsize=fsize, rotate=90, render_mode=3)
             elif rot == 270:
-                pt = pymupdf.Point(rect.x1 - (li + 0.85) * (rect.width / n), rect.y0)
+                pt = pymupdf.Point(rect.x1 - (li + 0.85) * lh, rect.y0)
                 page.insert_text(pt, ln, fontname=fontname, fontsize=fsize, rotate=270, render_mode=3)
             else:
                 pt = pymupdf.Point(rect.x0, rect.y0 + (li + 0.85) * lh)

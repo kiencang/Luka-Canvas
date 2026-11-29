@@ -13,19 +13,25 @@ from typing import Any
 from layout_barriers import has_vertical_barrier_between
 
 _NUM_OR_CODE_RE = re.compile(
-    r"^(?:[-+±~]?\d+(?:[.,/×xX:\-]\d+)*(?:\s*(?:mm|cm|m|MPa|kPa|Pa|bar|N|kg|g|°C|µm|um|%|Hz|V|A|W))?"
+    r"^(?:[-+±~]?\d+(?:[.,/×xX:\-]\d+)*(?:\s*(?:mm|cm|m|MPa|kPa|Pa|bar|N|kg|g|°C|µm|um|%|Hz|V|A|W|psi))?"
     r"|(?:NPT|PT|Rc|Rp|M|G|R)\d+(?:[.,/]\d+)?(?:x\d+(?:[.,]\d+)?)?"
-    r"|[A-Z]{1,4}\d+[A-Z0-9\-]*|[A-Z]{1,3}|[ΦØ]\d+(?:[.,]\d+)?)$"
+    r"|[A-Z]{1,4}-[A-Z0-9][A-Z0-9\-/]*|[A-Z]{1,4}\d+[A-Z0-9\-/]*"
+    r"|[A-Z]{1,5}(?:/[A-Z]{1,5})?|[ΦØ]\d+(?:[.,]\d+)?)$"
 )
+_COMMON_SHORT_WORDS = frozenset({"NO", "YES", "OR", "AND", "THE", "FOR", "ALL", "ADD", "NEW", "OLD", "TOP", "END", "OUT", "IN", "ON", "OFF", "MIN", "MAX", "TYPE", "ITEM", "NOTE", "UNIT", "BODY", "HOLE", "SIZE", "ROD", "AIR", "OIL"})
 
 
 def is_likely_keep(text: str) -> bool:
-    """Heuristic hint that a span is pure measurement, thread spec, or product code (kept untranslated)."""
+    """Heuristic hint that a span is pure measurement, thread spec, single-char mark, or product code."""
     t = text.strip()
     if not t:
         return True
+    if len(t) == 1:
+        return True
     if not any(ch.isalpha() for ch in t):
         return True
+    if t.upper() in _COMMON_SHORT_WORDS:
+        return False
     return bool(_NUM_OR_CODE_RE.match(t))
 
 
@@ -64,13 +70,16 @@ def run_tesseract_tsv(
     tesseract_exe: Path,
     tessdata_dir: Path,
     *,
-    psm: int = 6,
+    psm: int = 11,
     lang: str = "eng",
-    timeout_seconds: int = 30,
+    timeout_seconds: int = 45,
+    omp_threads: int | None = None,
 ) -> list[dict[str, Any]]:
     """Run tesseract.exe on `image_path` and return parsed level-5 word boxes."""
     env = os.environ.copy()
     env["TESSDATA_PREFIX"] = str(tessdata_dir)
+    if omp_threads is not None and omp_threads >= 1:
+        env["OMP_THREAD_LIMIT"] = str(omp_threads)
     with tempfile.TemporaryDirectory(prefix="luka_tess_") as tmp:
         out_base = Path(tmp) / "ocr"
         cmd = [
@@ -105,10 +114,10 @@ def run_tesseract_tsv(
 
 
 def parse_tsv_words(tsv_path: Path) -> list[dict[str, Any]]:
-    """Parse level-5 valid word boxes from a Tesseract TSV file."""
+    """Parse level-5 valid word boxes from a Tesseract TSV file (QUOTE_NONE avoids swallowing rows on inch `\"`)."""
     words: list[dict[str, Any]] = []
     with open(tsv_path, encoding="utf-8", errors="replace", newline="") as f:
-        for row in csv.DictReader(f, delimiter="\t"):
+        for row in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
             if row.get("level") != "5":
                 continue
             txt = (row.get("text") or "").strip()

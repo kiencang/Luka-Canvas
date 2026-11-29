@@ -24,7 +24,7 @@ param(
     [switch]$ForceOcr,
 
     [ValidateRange(5, 300)]
-    [int]$OcrTimeoutSeconds = 30,
+    [int]$OcrTimeoutSeconds = 45,
 
     [ValidateRange(1, 100000)]
     [int]$Page = 1,

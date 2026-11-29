@@ -166,9 +166,9 @@ def _box_iou(a: list[int], b: list[int]) -> float:
     return inter / float(aa + ab - inter)
 
 
-def _ocr_worker(args: tuple[str, str, str, int, int]) -> tuple[list[dict[str, Any]], str | None]:
+def _ocr_worker(args: tuple[str, str, str, int, int, int]) -> tuple[list[dict[str, Any]], str | None]:
     """Top-level picklable worker for parallel Tesseract OCR across multiple pages."""
-    png_str, exe_str, td_str, psm, timeout_s = args
+    png_str, exe_str, td_str, psm, timeout_s, omp_threads = args
     try:
         words = run_tesseract_tsv(
             Path(png_str),
@@ -176,6 +176,7 @@ def _ocr_worker(args: tuple[str, str, str, int, int]) -> tuple[list[dict[str, An
             Path(td_str),
             psm=psm,
             timeout_seconds=timeout_s,
+            omp_threads=omp_threads,
         )
         return words, None
     except Exception as exc:  # noqa: BLE001 - isolate one page OCR failure/timeout without aborting multi-page prepare
@@ -190,7 +191,7 @@ def prepare_pdf(
     preview_max_px: int = 1600,
     pages_spec: str = "",
     force_ocr: bool = False,
-    ocr_timeout_seconds: int = 30,
+    ocr_timeout_seconds: int = 45,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Prepare selected pages of `pdf_path`: 250 DPI PNGs, previews, barriers, and hybrid spans JSON."""
@@ -237,10 +238,10 @@ def prepare_pdf(
                     prev_img = img_pil
                 prev_img.save(str(prev_path), format="JPEG", quality=88)
 
-            h_lines, v_lines = extract_vector_barriers(page, eff_scale)
+            h_lines, v_lines, diag_lines = extract_vector_barriers(page, eff_scale)
             barriers_path = pages_dir / f"{tag}_barriers.json"
             barriers_path.write_text(
-                json.dumps({"h_lines": h_lines, "v_lines": v_lines}, ensure_ascii=False),
+                json.dumps({"h_lines": h_lines, "v_lines": v_lines, "diag_lines": diag_lines}, ensure_ascii=False),
                 encoding="utf-8",
             )
 
@@ -271,7 +272,12 @@ def prepare_pdf(
     ocr_results: dict[int, tuple[list[dict[str, Any]], str | None]] = {}
     if ocr_jobs:
         tess_exe, tess_data = find_tesseract_bin(project_root)
-        worker_args = [(png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds) for _, png_s in ocr_jobs]
+        # Set OMP_THREAD_LIMIT=1 during multi-worker OCR to prevent N x 4 OpenMP thread thrashing
+        omp_per_worker = 1 if len(ocr_jobs) > 1 else 2
+        worker_args = [
+            (png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds, omp_per_worker)
+            for _, png_s in ocr_jobs
+        ]
         if len(ocr_jobs) == 1:
             ocr_results[ocr_jobs[0][0]] = _ocr_worker(worker_args[0])
         else:
@@ -279,6 +285,12 @@ def prepare_pdf(
             with ProcessPoolExecutor(max_workers=max_workers) as pool:
                 for (st_idx, _), res in zip(ocr_jobs, pool.map(_ocr_worker, worker_args), strict=True):
                     ocr_results[st_idx] = res
+            # Retry any timed-out page once sequentially without parallel CPU contention
+            for st_idx, png_s in ocr_jobs:
+                words_r, warn_r = ocr_results[st_idx]
+                if warn_r and "TimeoutExpired" in warn_r:
+                    retry_timeout = max(ocr_timeout_seconds, 60)
+                    ocr_results[st_idx] = _ocr_worker((png_s, str(tess_exe), str(tess_data), 11, retry_timeout, 2))
 
     manifest_pages: list[dict[str, Any]] = []
     for st_idx, st in enumerate(staged):

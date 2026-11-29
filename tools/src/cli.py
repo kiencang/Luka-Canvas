@@ -93,8 +93,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ocr-timeout",
         type=_number_in_range(int, 5, 300, "--ocr-timeout"),
-        default=30,
-        help="Per-page Tesseract OCR timeout in seconds (default: 30).",
+        default=45,
+        help="Per-page Tesseract OCR timeout in seconds (default: 45).",
     )
     # ocr-region options
     p.add_argument("--page", type=_number_in_range(int, 1, 100000, "--page"), default=1, help="1-based page number.")

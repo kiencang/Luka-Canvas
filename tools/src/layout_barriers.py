@@ -19,16 +19,21 @@ class Segment:
     y1: float
 
 
-def extract_vector_barriers(page: pymupdf.Page, scale: float) -> tuple[list[list[float]], list[list[float]]]:
-    """Extract horizontal and vertical straight rules/borders from PDF drawings in pixel coordinates.
+def extract_vector_barriers(
+    page: pymupdf.Page, scale: float
+) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
+    """Extract horizontal, vertical, and diagonal divider rules from PDF drawings in pixel coordinates.
 
-    Returns `(h_lines, v_lines)` where each entry is `[x0, y0, x1, y1]` in pixel space.
-    Captures both stroked lines (`l`), thin filled rectangles (table grid lines drawn as thin rects),
-    and rectangle borders (`re`).
+    Returns `(h_lines, v_lines, diag_lines)` where each entry is `[x0, y0, x1, y1]` in pixel space.
+    `diag_lines` captures diagonal split lines inside table header cells (e.g. `Cylinder model \\ Accessories`)
+    so cell snapping never erases the diagonal slash.
     """
     h_lines: list[list[float]] = []
     v_lines: list[list[float]] = []
+    diag_lines: list[list[float]] = []
     min_len_px = 18.0
+    min_filled_rule_len_px = 24.0
+    min_filled_rule_aspect = 8.0
     max_rule_thick_px = 6.0
 
     def _add_seg(x0: float, y0: float, x1: float, y1: float) -> None:
@@ -41,6 +46,8 @@ def extract_vector_barriers(page: pymupdf.Page, scale: float) -> tuple[list[list
         elif dx <= 2.5 and dy >= min_len_px:
             xm = 0.5 * (xa + xb)
             v_lines.append([round(xm, 1), round(ya, 1), round(xm, 1), round(yb, 1)])
+        elif dx >= 16.0 and dy >= 14.0 and dx <= 450.0 and dy <= 180.0:
+            diag_lines.append([round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)])
 
     for dr in page.get_drawings():
         r = dr.get("rect")
@@ -48,12 +55,22 @@ def extract_vector_barriers(page: pymupdf.Page, scale: float) -> tuple[list[list
             continue
         rw, rh = r.width * scale, r.height * scale
         dtype = dr.get("type") or ""
-        # Thin filled or stroked rule rectangle
-        if "f" in dtype and rw >= min_len_px and rh <= max_rule_thick_px:
+        # Thin filled rule rectangle (aspect + length guard skips outlined text glyphs like '[', ']', 'I', 'l')
+        if (
+            "f" in dtype
+            and rw >= min_filled_rule_len_px
+            and 0.2 <= rh <= max_rule_thick_px
+            and rw >= rh * min_filled_rule_aspect
+        ):
             ym = 0.5 * (r.y0 + r.y1) * scale
             h_lines.append([round(r.x0 * scale, 1), round(ym, 1), round(r.x1 * scale, 1), round(ym, 1)])
             continue
-        if "f" in dtype and rh >= min_len_px and rw <= max_rule_thick_px:
+        if (
+            "f" in dtype
+            and rh >= min_filled_rule_len_px
+            and 0.2 <= rw <= max_rule_thick_px
+            and rh >= rw * min_filled_rule_aspect
+        ):
             xm = 0.5 * (r.x0 + r.x1) * scale
             v_lines.append([round(xm, 1), round(r.y0 * scale, 1), round(xm, 1), round(r.y1 * scale, 1)])
             continue
@@ -78,7 +95,7 @@ def extract_vector_barriers(page: pymupdf.Page, scale: float) -> tuple[list[list
                 elif (y1 - y0) >= min_len_px and (x1 - x0) <= max_rule_thick_px:
                     _add_seg(0.5 * (x0 + x1), y0, 0.5 * (x0 + x1), y1)
 
-    return _dedup_lines(h_lines, horizontal=True), _dedup_lines(v_lines, horizontal=False)
+    return _dedup_lines(h_lines, horizontal=True), _dedup_lines(v_lines, horizontal=False), diag_lines
 
 
 def _dedup_lines(lines: list[list[float]], *, horizontal: bool) -> list[list[float]]:
@@ -184,6 +201,34 @@ def _pixel_barrier_limit(
     return max_probe
 
 
+def trim_box_to_edge_barriers(
+    box: list[int] | tuple[int, int, int, int],
+    h_lines: list[list[float]],
+    v_lines: list[list[float]],
+    *,
+    edge_tol: int = 6,
+) -> tuple[int, int, int, int]:
+    """Pull back minor OCR bounding-box bleeds that overlap an adjacent vector divider rule."""
+    x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+    bw = max(1, x2 - x1)
+    bh = max(1, y2 - y1)
+    for hx0, hy, hx1, _ in h_lines:
+        if min(x2, hx1) - max(x1, hx0) < 0.5 * bw:
+            continue
+        if y2 - edge_tol <= hy <= y2 and (hy - y1) >= 0.72 * bh:
+            y2 = min(y2, max(y1 + 4, int(round(hy - 1.5))))
+        elif y1 <= hy <= y1 + edge_tol and (y2 - hy) >= 0.72 * bh:
+            y1 = max(y1, min(y2 - 4, int(round(hy + 2.0))))
+    for vx, vy0, _, vy1 in v_lines:
+        if min(y2, vy1) - max(y1, vy0) < 0.5 * bh:
+            continue
+        if x2 - edge_tol <= vx <= x2 and (vx - x1) >= 0.72 * bw:
+            x2 = min(x2, max(x1 + 4, int(round(vx - 1.5))))
+        elif x1 <= vx <= x1 + edge_tol and (x2 - vx) >= 0.72 * bw:
+            x1 = max(x1, min(x2 - 4, int(round(vx + 2.0))))
+    return (x1, y1, x2, y2)
+
+
 def safe_expand_box(
     box: list[int] | tuple[int, int, int, int],
     other_boxes: list[tuple[int, int, int, int]],
@@ -200,7 +245,7 @@ def safe_expand_box(
 ) -> tuple[int, int, int, int]:
     """Expand a text box safely into adjacent empty background without touching table borders or neighbors."""
     w_img, h_img = page_wh
-    x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+    x1, y1, x2, y2 = trim_box_to_edge_barriers(box, h_lines, v_lines)
     bh = max(1, y2 - y1)
     bw = max(1, x2 - x1)
 
@@ -254,6 +299,23 @@ def safe_expand_box(
             lim_bottom = min(lim_bottom, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "bottom", lim_bottom + border_margin, bg_lum) - border_margin))
 
     return (x1 - lim_left, y1 - lim_top, x2 + lim_right, y2 + lim_bottom)
+
+
+def cell_has_diagonal_divider(
+    cell_box: tuple[int, int, int, int],
+    diag_lines: list[list[float]],
+) -> bool:
+    """True when a diagonal table-header divider line spans across `cell_box`."""
+    cx1, cy1, cx2, cy2 = cell_box
+    cw, ch = max(1, cx2 - cx1), max(1, cy2 - cy1)
+    for x0, y0, x1, y1 in diag_lines:
+        lx0, lx1 = min(x0, x1), max(x0, x1)
+        ly0, ly1 = min(y0, y1), max(y0, y1)
+        ov_x = min(cx2 + 5, lx1) - max(cx1 - 5, lx0)
+        ov_y = min(cy2 + 5, ly1) - max(cy1 - 5, ly0)
+        if ov_x >= 0.45 * cw and ov_y >= 0.45 * ch:
+            return True
+    return False
 
 
 def detect_table_cells_around(

@@ -128,6 +128,136 @@ class TestRenderEngine(unittest.TestCase):
             # Verify snapped cell covered x=43..197 (wiping stray ')' at x=185)
             self.assertEqual(t_cell["box"], [43, 43, 197, 97])
 
+    def test_diagonal_split_cell_does_not_snap_full_rect(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_diag_test_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+
+            im = Image.new("RGB", (400, 200), (255, 255, 255))
+            draw = ImageDraw.Draw(im)
+            draw.rectangle([40, 40, 240, 120], outline=(0, 0, 0), width=2)
+            draw.line([40, 40, 240, 120], fill=(0, 0, 0), width=2)
+            im.save(work / "pages" / "page_0001.png")
+
+            barriers = {
+                "h_lines": [[40.0, 40.0, 240.0, 40.0], [40.0, 120.0, 240.0, 120.0]],
+                "v_lines": [[40.0, 40.0, 40.0, 120.0], [240.0, 40.0, 240.0, 120.0]],
+                "diag_lines": [[40.0, 40.0, 240.0, 120.0]],
+            }
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps(barriers), encoding="utf-8")
+            spans = {
+                "page": 1,
+                "width_px": 400,
+                "height_px": 200,
+                "spans": [
+                    {"id": "S1", "box": [145, 48, 230, 68], "text": "Accessories", "style": {"bold": True, "size_px": 16, "color": "#111111", "rotate": 0}},
+                ],
+            }
+            (work / "pages" / "page_0001_spans.json").write_text(json.dumps(spans), encoding="utf-8")
+            trans = {"page": 1, "items": [{"id": "T1", "span_ids": ["S1"], "text": "Phụ kiện", "align": "right"}]}
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            res = render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            # Must NOT snap to full [43, 43, 237, 117] because a diagonal divider crosses the cell
+            box = layout["translated"][0]["box"]
+            self.assertLess(box[3], 95, f"diagonal cell must not snap to bottom of full cell: {box}")
+            # Diagonal slash midpoint (140, 80) must remain dark/intact!
+            out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            self.assertLess(float(out_arr[80, 140].mean()), 60.0, "diagonal divider line must remain intact")
+
+    def test_rotated_vertical_label_expands_along_y_and_preserves_adjacent_border(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_rot_test_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+
+            im = Image.new("RGB", (300, 400), (255, 255, 255))
+            draw = ImageDraw.Draw(im)
+            # Chart frame vertical border right beside the 90-degree Y-axis label at x=60
+            draw.line([60, 40, 60, 360], fill=(0, 0, 0), width=2)
+            im.save(work / "pages" / "page_0001.png")
+
+            barriers = {"h_lines": [], "v_lines": [[60.0, 40.0, 60.0, 360.0]], "diag_lines": []}
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps(barriers), encoding="utf-8")
+            (work / "pages" / "page_0001_spans.json").write_text(
+                json.dumps({"page": 1, "width_px": 300, "height_px": 400, "spans": []}), encoding="utf-8"
+            )
+            trans = {
+                "page": 1,
+                "items": [
+                    {
+                        "id": "Y_AXIS",
+                        "box": [66, 140, 86, 260],
+                        "text": "Khối lượng tải (kg)",
+                        "rotate": 90,
+                        "align": "center",
+                    }
+                ],
+            }
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            res = render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            box = layout["translated"][0]["box"]
+            # Must expand vertically along Y (text length), stay narrow along X, and NOT erase border at x=60
+            self.assertLess(box[1], 130, f"expected vertical expansion along Y: {box}")
+            self.assertGreater(box[3], 270, f"expected vertical expansion along Y: {box}")
+            self.assertGreater(box[0], 61, f"must not cross vertical chart border at x=60: {box}")
+            self.assertLessEqual(box[2] - box[0], 28, f"perpendicular X width must remain tight: {box}")
+            out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            self.assertLess(float(out_arr[200, 60].mean()), 30.0, "chart border at x=60 must remain intact")
+
+    def test_title_ocr_bleed_onto_accent_rule_is_trimmed_and_preserves_rule(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_rule_trim_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+
+            im = Image.new("RGB", (600, 200), (255, 255, 255))
+            arr = np.array(im)
+            # Thick AirTAC blue horizontal divider bar at y=144..146
+            arr[144:147, 40:560, :] = np.array([0, 96, 175], dtype=np.uint8)
+            Image.fromarray(arr).save(work / "pages" / "page_0001.png")
+
+            barriers = {"h_lines": [[40.0, 145.4, 560.0, 145.4]], "v_lines": [], "diag_lines": []}
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps(barriers), encoding="utf-8")
+            spans = {
+                "page": 1,
+                "width_px": 600,
+                "height_px": 200,
+                "spans": [
+                    # OCR box bleeds 2px past blue divider bar at y=144..146
+                    {"id": "S1", "box": [60, 98, 420, 147], "text": "Compact cylinder", "style": {"bold": True, "size_px": 40, "color": "#111111", "rotate": 0}},
+                ],
+            }
+            (work / "pages" / "page_0001_spans.json").write_text(json.dumps(spans), encoding="utf-8")
+            trans = {"page": 1, "items": [{"id": "TITLE", "span_ids": ["S1"], "text": "Xi-lanh khí nén nhỏ gọn", "bold": True}]}
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            res = render_page(1, work, self.fonts)
+            self.assertEqual(res["errors"], [])
+            out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            # Blue divider bar across x=60..420 at y=145 must stay intact (blue >> red)
+            self.assertGreater(int(out_arr[145, 240, 2]) - int(out_arr[145, 240, 0]), 120)
+
+    def test_filled_bracket_glyph_not_extracted_as_vertical_table_barrier(self) -> None:
+        import pymupdf
+        from layout_barriers import extract_vector_barriers
+
+        doc = pymupdf.open()
+        page = doc.new_page(width=200, height=200)
+        scale = 250.0 / 72.0
+        # Filled bracket-sized glyph (~4.5px x 19px at 250 DPI -> ~1.3pt x 5.5pt)
+        page.draw_rect(pymupdf.Rect(50, 50, 51.3, 55.5), fill=(0, 0, 0), width=0)
+        # Real thin vertical table wall (~1.5px x 100px at 250 DPI -> ~0.43pt x 28.8pt)
+        page.draw_rect(pymupdf.Rect(100, 40, 100.43, 68.8), fill=(0, 0, 0), width=0)
+        _, v_lines, _ = extract_vector_barriers(page, scale)
+        doc.close()
+        self.assertEqual(len(v_lines), 1, f"expected only real table wall, got {v_lines}")
+        self.assertAlmostEqual(v_lines[0][0], 100.215 * scale, delta=2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

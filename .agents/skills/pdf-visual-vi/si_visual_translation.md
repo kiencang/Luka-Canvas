@@ -61,7 +61,8 @@ Tiếng Việt thường dài hơn tiếng Anh 20–35%, trong khi không gian t
 - **Luôn ưu tiên `span_ids`:** gom tất cả `id` thuộc cùng 1 tiêu đề, cùng 1 ô bảng hoặc cùng 1 đoạn văn vào 1 mục `span_ids: [...]` duy nhất. Công cụ tự tính khung hợp nhất, tự khớp ô bảng vector khép kín và tự kế thừa màu chữ/in đậm/góc xoay gốc.
 - **Chỉ dùng `box: [x1, y1, x2, y2]` thủ công khi:**
   1. Một ô bảng bị OCR gộp nhầm 2 cột cần tách riêng 2 hộp sạch;
-  2. Văn bản trên bản vẽ CAD hoặc trục đứng bị OCR sót (ưu tiên chạy `-Action OcrRegion` lấy tọa độ chính xác trước khi ước lượng tay).
+  2. Văn bản trên bản vẽ CAD hoặc **nhãn trục tung xoay 90°/270° trên đồ thị** bị OCR ngang bỏ sót — khi đó gọi `-Action OcrRegion -Page <p> -Box '<x1,y1,x2,y2>' -RotateProbe` để lấy chính xác `box` và `rotate`, rồi dịch kèm trường `"rotate": 90` (hoặc `270`).
+- **Ô tiêu đề kẻ đường chéo (vd `Cylinder model \ Accessories`):** giữ **2 mục riêng biệt** cho 2 góc của ô (không gộp chung `span_ids`) và không nới quá đường chéo để giữ nguyên nét gạch chéo.
 - **Thiết lập thuộc tính chính xác:**
   - `bold`: đặt `true` rõ ràng cho tiêu đề banner, nhãn callout, tiêu đề cột bảng; đặt `false` cho thân đoạn văn và nội dung ô bảng (tránh phụ thuộc đoán nét đậm của OCR).
   - `align`: `"center"` cho nhãn pill, tiêu đề cột bảng, ô bảng ngắn; `"left"` cho đoạn văn/danh sách gạch đầu dòng; `"right"` cho dòng căn phải sát ảnh/lề phải.

@@ -4,6 +4,15 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-29
+### Fixed & Improved
+- `ocr_parser.py`: dùng `csv.QUOTE_NONE` khi đọc Tesseract TSV để không bị nuốt hàng trăm span khi văn bản có dấu ngoặc kép `"` (ví dụ cỡ ren `1/8"`, `1/4"`); mở rộng bộ nhận diện mã linh kiện/ren (`Rc1/8`, `F-ACQ12LB`, `CMSG`, `SPCC`) và ký tự đơn lẻ.
+- `prepare_engine.py`, `ocr_parser.py`, `prepare_pdf.ps1`, `cli.py`, `SKILL.md`: đặt `OMP_THREAD_LIMIT=1` khi chạy Tesseract đa luồng tránh tranh chấp luồng OpenMP, nâng timeout OCR mặc định lên `45s` và thêm cơ chế tự thử lại tuần tự 1 lần khi timeout.
+- `layout_barriers.py`: trích thêm đường chéo chia ô tiêu đề bảng (`diag_lines`), lọc nét chữ vector `[`/`]`/`I`/`l` (theo chiều dài `>= 24px` và tỷ lệ cạnh `>= 8:1`) không bị nhận nhầm làm đường viền dọc bảng, và thêm `trim_box_to_edge_barriers` cắt lẹm khung OCR chạm vào đường gạch chân tiêu đề.
+- `render_engine.py`: hỗ trợ ô tiêu đề chia chéo, bảo vệ nét vẽ CAD có màu trong `stroke_mask`, giãn khung chữ xoay 90°/270° đúng theo trục dọc kèm căn giữa bounding-box chống cắt dấu tiếng Việt, và tránh cảnh báo `TINY_FONT` giả khi cỡ gốc vốn `< 16px`.
+- `pdf_builder.py`: tính đúng cỡ chữ lớp tìm kiếm ẩn cho nhãn xoay 90°/270° theo bề rộng dải chữ (`rect.width`) và cỡ hiển thị thực tế (`size_px`).
+- `tests/`: bổ sung 5 bài kiểm thử hồi quy cho TSV chứa dấu `"`, ô chia chéo, nhãn xoay 90°, cắt lẹm gạch chân tiêu đề và lọc nét chữ `[`/`]`.
+
 ## [0.1.0] - 2026-11-29
 ### Added
 - Khởi tạo kiến trúc **Luka-Canvas** (công cụ dịch PDF giữ nguyên 100% bố cục, bảng biểu, số liệu và bản vẽ CAD cho AI Agent trên Windows x64, Python 3.12.7):

@@ -10,7 +10,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from ocr_parser import group_words_into_spans, is_likely_keep  # noqa: E402
+from ocr_parser import group_words_into_spans, is_likely_keep, parse_tsv_words  # noqa: E402
 from prepare_engine import parse_page_spec  # noqa: E402
 
 
@@ -20,10 +20,27 @@ def _word(x1: int, y1: int, w: int, h: int, text: str, conf: float = 95.0) -> di
 
 class TestOcrParser(unittest.TestCase):
     def test_is_likely_keep_recognizes_numbers_threads_and_codes(self) -> None:
-        for keep in ("113.1", "0.7", "M5x0.8", "Rc1/8", "ACQ50X45S", "PA", "Φ20", "40µm"):
+        for keep in ("113.1", "0.7", "M5x0.8", "Rc1/8", "ACQ50X45S", "PA", "Φ20", "40µm", "F-ACQ12LB", "F-M5X080U", "CMSG", "SPCC", "x", "a"):
             self.assertTrue(is_likely_keep(keep), f"expected likely_keep=True for {keep!r}")
-        for translate in ("Single acting", "Push side", "Compact cylinder", "Without magnet"):
+        for translate in ("Single acting", "Push side", "Compact cylinder", "Without magnet", "Body", "Item", "Hole", "MAX"):
             self.assertFalse(is_likely_keep(translate), f"expected likely_keep=False for {translate!r}")
+
+    def test_tsv_with_unescaped_double_quote_does_not_swallow_rows(self) -> None:
+        import tempfile
+
+        tsv = (
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t1\t100\t100\t40\t18\t95.0\t\"1/8\"\n"
+            "5\t1\t1\t1\t1\t2\t150\t100\t35\t18\t94.0\t\"1/4\n"
+            "5\t1\t1\t1\t2\t1\t100\t140\t80\t18\t96.0\tWithout\n"
+            "5\t1\t1\t1\t2\t2\t188\t140\t75\t18\t96.0\tmagnet\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="luka_tsv_q_") as td:
+            p = Path(td) / "sample.tsv"
+            p.write_text(tsv, encoding="utf-8")
+            words = parse_tsv_words(p)
+        self.assertEqual(len(words), 4)
+        self.assertEqual([w["text"] for w in words], ['"1/8"', '"1/4', "Without", "magnet"])
 
     def test_no_y_div_10_line_splitting(self) -> None:
         # y=99 and y=100 sit on opposite sides of y//10 boundary, yet belong to the exact same line

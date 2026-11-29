@@ -53,7 +53,10 @@ class TestPdfBuilder(unittest.TestCase):
                     "page": pno,
                     "width_px": 400,
                     "height_px": 500,
-                    "translated": [{"id": "T1", "box": [40, 60, 360, 100], "text": vi_text, "rotate": 0}],
+                    "translated": [
+                        {"id": "T1", "box": [40, 60, 360, 100], "text": vi_text, "size_px": 20, "rotate": 0},
+                        {"id": "T_ROT", "box": [18, 180, 38, 360], "text": "Khối lượng tải (kg)", "size_px": 14, "rotate": 90},
+                    ],
                     "untouched": [{"id": "S2", "box": [40, 120, 140, 150], "text": f"CODE-{pno:02d}", "rotate": 0}],
                 }
                 (work / "rendered" / f"{tag}_layout.json").write_text(
@@ -76,7 +79,18 @@ class TestPdfBuilder(unittest.TestCase):
                 self.assertIn("Original Page Marker 01", out_doc[0].get_text())
                 p2_txt = out_doc[1].get_text()
                 self.assertIn("Trang hai", p2_txt)
+                self.assertIn("Khối lượng tải", p2_txt)
                 self.assertIn("CODE-02", p2_txt)
+                # Verify rotated searchable text uses sensible small font size (<= 16pt), not bloated 36pt from height
+                rot_spans = [
+                    sp
+                    for b in out_doc[1].get_text("dict").get("blocks", [])
+                    for ln in b.get("lines", [])
+                    for sp in ln.get("spans", [])
+                    if "Khối lượng" in sp.get("text", "")
+                ]
+                self.assertTrue(rot_spans, "rotated Vietnamese text must be searchable")
+                self.assertLessEqual(rot_spans[0]["size"], 18.0)
                 p10_txt = out_doc[9].get_text()
                 self.assertIn("Trang mười", p10_txt)
                 self.assertIn("CODE-10", p10_txt)

@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from layout_barriers import detect_table_cells_around, safe_expand_box
+from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
 
 
 def _read_ttf_cmap(font_path: Path) -> frozenset[int]:
@@ -458,6 +458,7 @@ def render_page(
     spans_by_id = {sp["id"]: sp for sp in spans_data.get("spans", [])}
     h_lines = barriers_data.get("h_lines", [])
     v_lines = barriers_data.get("v_lines", [])
+    diag_lines = barriers_data.get("diag_lines", [])
 
     orig_img = Image.open(pages_dir / f"{tag}.png").convert("RGB")
     arr = np.array(orig_img)
@@ -522,6 +523,7 @@ def render_page(
             "multiline": raw.get("multiline", "auto"),
             "size": raw.get("size") if raw.get("size") is not None else inherited_style.get("size_px"),
             "min_size": int(raw.get("min_size") or 16),
+            "explicit_min_size": raw.get("min_size") is not None,
             "rotate": int(raw.get("rotate") if raw.get("rotate") is not None else inherited_style.get("rotate", 0)) % 360,
             "expand": raw.get("expand", "auto"),
         })
@@ -561,17 +563,19 @@ def render_page(
                 base_w, base_h = max(1, base_box[2] - base_box[0]), max(1, base_box[3] - base_box[1])
                 # Only snap when the cell is reasonably close to the item (not a giant whole-page outer frame)
                 if 20 <= cell_w <= max(460, int(base_w * 2.6)) and 14 <= cell_h <= max(140, int(base_h * 3.0)):
+                    has_diag = cell_has_diagonal_divider((cx1, cy1, cx2, cy2), diag_lines)
                     has_foreign = any(
                         min(cx2, ox2) - max(cx1, ox1) > 4 and min(cy2, oy2) - max(cy1, oy1) > 4
                         for ox1, oy1, ox2, oy2 in other_boxes
                     )
-                    if not has_foreign and cx2 > cx1 + 8 and cy2 > cy1 + 8:
+                    if not has_diag and not has_foreign and cx2 > cx1 + 8 and cy2 > cy1 + 8:
                         snapped_cell = (cx1, cy1, cx2, cy2)
 
             if snapped_cell is not None:
                 final_box = snapped_cell
             else:
-                max_px = 18 if it["align"] != "left" else 24
+                is_vert = it["rotate"] in (90, 270)
+                max_main = 18 if it["align"] != "left" else 24
                 expanded = safe_expand_box(
                     base_box,
                     other_boxes,
@@ -580,21 +584,22 @@ def render_page(
                     (w_img, h_img),
                     img_gray=img_gray,
                     bg_lum=bg_lum,
-                    max_pad_x=max_px,
-                    max_pad_y=6,
+                    max_pad_x=4 if is_vert else max_main,
+                    max_pad_y=max_main if is_vert else 6,
                     border_margin=3,
                     neighbor_margin=4,
                 )
-                # Keep left-aligned paragraph/bullet margin anchored (do not drift left over bullet digits)
-                # Ensure >= 2 px top/bottom clearance inside safe bounds for anti-aliased descenders
-                ey1 = min(expanded[1], max(0, base_box[1] - 2))
-                ey2 = max(expanded[3], min(h_img, base_box[3] + 2))
-                if it["align"] == "left":
-                    final_box = (max(expanded[0], base_box[0] - 2), ey1, expanded[2], ey2)
-                elif it["align"] == "right":
-                    final_box = (expanded[0], ey1, min(expanded[2], base_box[2] + 2), ey2)
+                if is_vert:
+                    final_box = expanded
                 else:
-                    final_box = (expanded[0], ey1, expanded[2], ey2)
+                    # Keep left/right paragraph margin anchored while trusting barrier-safe vertical bounds
+                    ey1, ey2 = expanded[1], expanded[3]
+                    if it["align"] == "left":
+                        final_box = (max(expanded[0], base_box[0] - 2), ey1, expanded[2], ey2)
+                    elif it["align"] == "right":
+                        final_box = (expanded[0], ey1, min(expanded[2], base_box[2] + 2), ey2)
+                    else:
+                        final_box = (expanded[0], ey1, expanded[2], ey2)
 
         eff_mode = det_mode if it["bg_mode"] == "auto" else it["bg_mode"]
         prepared_draw.append({
@@ -644,9 +649,9 @@ def render_page(
         else:
             max_sz = max(14, int(round(th * (0.42 if is_multiline else 0.85))))
         if not is_multiline:
-            max_sz = min(max_sz, max(12, int(round(th * 0.92))))
+            max_sz = min(max_sz, max(12, int(round(th * (0.82 if rot in (90, 270) else 0.92)))))
 
-        min_sz = it["min_size"]
+        min_sz = it["min_size"] if it.get("explicit_min_size") else min(it["min_size"], max_sz)
         hard_floor = 11
 
         fam, chosen_sz, lines, overflowed, ov_px = _layout_fit(
@@ -660,6 +665,18 @@ def render_page(
             hard_floor=hard_floor,
             multiline=is_multiline,
         )
+
+        # For rotated text painted into a clipped off-screen buffer, ensure stacked Vietnamese
+        # diacritics and descenders fit vertically inside `th` without clipping.
+        rot_draw_y_override: float | None = None
+        if rot != 0 and len(lines) == 1 and lines[0]:
+            while chosen_sz > hard_floor:
+                bb = fonts.get(fam, it["bold"], chosen_sz).getbbox(lines[0])
+                if (bb[3] - bb[1]) <= th:
+                    break
+                chosen_sz -= 1
+            bb = fonts.get(fam, it["bold"], chosen_sz).getbbox(lines[0])
+            rot_draw_y_override = (th - (bb[3] - bb[1])) / 2.0 - bb[1]
 
         if overflowed:
             warnings.append(
@@ -703,7 +720,8 @@ def render_page(
                     lx = max(0.0, tw - lw)
                 else:
                     lx = 0.0
-                fonts.draw_line(tdraw, (lx, start_y + li * line_h), ln, fam, it["bold"], chosen_sz, rgba)
+                draw_y = rot_draw_y_override if (rot_draw_y_override is not None and len(lines) == 1) else (start_y + li * line_h)
+                fonts.draw_line(tdraw, (lx, draw_y), ln, fam, it["bold"], chosen_sz, rgba)
             rot_img = tmp.rotate(rot, expand=True)
             canvas.paste(rot_img, (x1, y1), rot_img)
 

@@ -26,7 +26,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\prepare_pdf.ps1' 
 
 - **Contract `tools\prepare_pdf.ps1`:**
   - **Action `Prepare` *(mặc định)*:**
-    - Tham số: `-PdfPath '<input.pdf>'` **hoặc** `-TranscriptPath` *(chỉ dùng trong Antigravity — xem [antigravity.md](../../adapters/antigravity.md))*, `-WorkDir` *(mặc định `'work'`)*, `-Dpi <int>` *(mặc định `250`; `72–600`)*, `-PreviewMaxPx <int>` *(mặc định `1600`; `400–4000`)*, `-Pages` *(tùy chọn, vd `'1-4'`, `'2,5'`)*, `-ForceOcr` *(switch ép chạy OCR khi PDF lỗi bảng mã font)*, `-OcrTimeoutSeconds <int>` *(mặc định `30`; `5–300`)*.
+    - Tham số: `-PdfPath '<input.pdf>'` **hoặc** `-TranscriptPath` *(chỉ dùng trong Antigravity — xem [antigravity.md](../../adapters/antigravity.md))*, `-WorkDir` *(mặc định `'work'`)*, `-Dpi <int>` *(mặc định `250`; `72–600`)*, `-PreviewMaxPx <int>` *(mặc định `1600`; `400–4000`)*, `-Pages` *(tùy chọn, vd `'1-4'`, `'2,5'`)*, `-ForceOcr` *(switch ép chạy OCR khi PDF lỗi bảng mã font)*, `-OcrTimeoutSeconds <int>` *(mặc định `45`; `5–300`)*.
     - Hành vi: tự phân loại từng trang — đọc trực tiếp lớp chữ native cho PDF điện tử; tự động chạy Tesseract OCR (`--psm 11`, song song tối đa 4 nhân) cho trang scan hoặc PDF có chữ bị chuyển thành đường cong vector; đồng thời trích sẵn đường viền bảng vector (`page_XXXX_barriers.json`).
     - Đầu ra tệp: `work\manifest.json`, ảnh gốc 250 DPI `work\pages\page_XXXX.png`, ảnh xem trước `work\previews\page_XXXX.jpg`, danh sách span `work\pages\page_XXXX_spans.json`.
     - Đầu ra stdout: `Resolved PDF -> <path>`, `Prepared <N>/<total> page(s) -> <work_dir>`, `Wrote manifest -> <work_dir>\manifest.json` và bảng tóm tắt từng trang (`mode`, `spans`, `translatable`).
@@ -34,7 +34,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\prepare_pdf.ps1' 
     ```powershell
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\prepare_pdf.ps1' -Action OcrRegion -WorkDir 'work' -Page <p> -Box '<x1,y1,x2,y2>' -RotateProbe
     ```
-    - Tham số: `-WorkDir`, `-Page <int>` *(mặc định `1`)*, `-Box '<x1,y1,x2,y2>'` *(pixel 250 DPI)*, `-RotateProbe` *(thử xoay 0°/90°/270°)*, `-OcrTimeoutSeconds <int>` *(mặc định `30`)*. In khối `=== OCR REGION JSON START === ... === OCR REGION JSON END ===` chứa tọa độ và `rotate` phát hiện được.
+    - Tham số: `-WorkDir`, `-Page <int>` *(mặc định `1`)*, `-Box '<x1,y1,x2,y2>'` *(pixel 250 DPI)*, `-RotateProbe` *(thử xoay 0°/90°/270°)*, `-OcrTimeoutSeconds <int>` *(mặc định `45`)*. In khối `=== OCR REGION JSON START === ... === OCR REGION JSON END ===` chứa tọa độ và `rotate` phát hiện được.
 
 ## Bước 2: Lọc vùng, gom đoạn & xuất JSON bản dịch theo cụm trang
 Thực hiện lần lượt theo từng cụm **2–4 trang** (với tài liệu `> 4 trang`, **chạy liên tục đủ mọi cụm trang tới hết tài liệu rồi chuyển thẳng Bước 4 — TUYỆT ĐỐI KHÔNG dừng giữa chừng để hỏi xác nhận làm tiếp**):
