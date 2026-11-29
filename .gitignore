@@ -1,0 +1,22 @@
+# Working and output folders
+work/
+output/*
+!output/.gitkeep
+input/*
+!input/.gitkeep
+
+# Built portable binaries (produced by build_tool.ps1 / fetch_tesseract.ps1 / CI release)
+tools/pdf_translator/
+tools/bin/
+
+# Local PoC / sample files
+dev/poc_inspect/
+*.pdf
+
+# Python / linter / OS caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+Thumbs.db

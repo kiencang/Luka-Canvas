@@ -1,0 +1,4 @@
+PyMuPDF==1.28.2
+pillow==11.3.0
+numpy==2.4.3
+pyinstaller==6.20.0

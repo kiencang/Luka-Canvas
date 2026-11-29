@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\\prepare_pdf.ps1' *)",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\\prepare_pdf.ps1' *)",
+      "PowerShell(powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\\render_pdf.ps1' *)",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\\render_pdf.ps1' *)"
+    ]
+  }
+}

@@ -1,0 +1,121 @@
+"""Integration tests for pdf_builder: >10-page numeric ordering, searchable Vietnamese layer, collision numbering, safe cleanup."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import pymupdf
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "tools" / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from pdf_builder import build_pdf  # noqa: E402
+from render_engine import find_fonts_dir  # noqa: E402
+
+
+class TestPdfBuilder(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fonts_dir = find_fonts_dir(REPO_ROOT)
+
+    def _make_12_page_pdf(self, path: Path) -> None:
+        doc = pymupdf.open()
+        for i in range(1, 13):
+            page = doc.new_page(width=400, height=500)
+            page.insert_text((50, 80), f"Original Page Marker {i:02d}", fontsize=16)
+        doc.save(str(path))
+        doc.close()
+
+    def test_12_page_integer_order_searchable_vietnamese_collision_and_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_pdfb_test_") as td:
+            root = Path(td)
+            src_pdf = root / "sample12.pdf"
+            self._make_12_page_pdf(src_pdf)
+
+            work = root / "work"
+            (work / "rendered").mkdir(parents=True)
+            pages_meta = []
+            for pno in range(1, 13):
+                pages_meta.append({"page": pno, "width_pt": 400.0, "height_pt": 500.0})
+            # Render page 2 and page 10 to verify integer order (page 2 before page 10, not lexicographic '10' < '2')
+            for pno, vi_text in ((2, "Trang hai — Xi-lanh khí nén"), (10, "Trang mười — Lực đẩy 40µm")):
+                tag = f"page_{pno:04d}"
+                Image.new("RGB", (400, 500), (255, 255, 255)).save(work / "rendered" / f"{tag}.png")
+                layout = {
+                    "page": pno,
+                    "width_px": 400,
+                    "height_px": 500,
+                    "translated": [{"id": "T1", "box": [40, 60, 360, 100], "text": vi_text, "rotate": 0}],
+                    "untouched": [{"id": "S2", "box": [40, 120, 140, 150], "text": f"CODE-{pno:02d}", "rotate": 0}],
+                }
+                (work / "rendered" / f"{tag}_layout.json").write_text(
+                    json.dumps(layout, ensure_ascii=False), encoding="utf-8"
+                )
+            (work / "manifest.json").write_text(
+                json.dumps({"source_pdf": str(src_pdf), "total_pages": 12, "dpi": 250, "pages": pages_meta}),
+                encoding="utf-8",
+            )
+
+            out_dir = root / "output"
+            out_pdf = out_dir / "doc_visual_vi.pdf"
+            res1 = build_pdf(work, out_pdf, fonts_dir=self.fonts_dir, searchable=True)
+            self.assertEqual(res1["rendered_pages"], 2)
+            self.assertEqual(res1["copied_pages"], 10)
+            self.assertGreaterEqual(res1["searchable_items"], 4)
+
+            with pymupdf.open(res1["out_pdf"]) as out_doc:
+                self.assertEqual(len(out_doc), 12)
+                self.assertIn("Original Page Marker 01", out_doc[0].get_text())
+                p2_txt = out_doc[1].get_text()
+                self.assertIn("Trang hai", p2_txt)
+                self.assertIn("CODE-02", p2_txt)
+                p10_txt = out_doc[9].get_text()
+                self.assertIn("Trang mười", p10_txt)
+                self.assertIn("CODE-10", p10_txt)
+                self.assertIn("Original Page Marker 12", out_doc[11].get_text())
+
+            # Second build to same path must auto-number _2 and safely clean temp `work` when CWD is temp root
+            prev_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                res2 = build_pdf(work, out_pdf, fonts_dir=self.fonts_dir, searchable=True, clean_dir="work")
+            finally:
+                os.chdir(prev_cwd)
+            self.assertTrue(Path(res2["out_pdf"]).name.endswith("_2.pdf"))
+            self.assertFalse(work.exists(), "safe CleanDir should remove work/ after PDF output succeeds")
+
+    def test_sanitizes_reserved_windows_name_and_blocks_unsafe_clean_dir(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_pdfb_guard_") as td:
+            root = Path(td)
+            src_pdf = root / "tiny.pdf"
+            doc = pymupdf.open()
+            doc.new_page(width=200, height=200).insert_text((20, 40), "Hello", fontsize=12)
+            doc.save(str(src_pdf))
+            doc.close()
+
+            work = root / "work"
+            work.mkdir()
+            (work / "manifest.json").write_text(
+                json.dumps({"source_pdf": str(src_pdf), "total_pages": 1, "dpi": 250, "pages": [{"page": 1, "width_pt": 200.0, "height_pt": 200.0}]}),
+                encoding="utf-8",
+            )
+            # Unsafe CleanDir outside work/ must fail BEFORE writing output
+            with self.assertRaises(ValueError):
+                build_pdf(work, root / "output" / "ok.pdf", fonts_dir=self.fonts_dir, clean_dir=str(root / "output"))
+            self.assertFalse((root / "output" / "ok.pdf").exists())
+
+            # Reserved filename CON.pdf must be sanitized to doc_CON.pdf
+            res = build_pdf(work, root / "output" / "CON.pdf", fonts_dir=self.fonts_dir)
+            self.assertEqual(Path(res["out_pdf"]).name, "doc_CON.pdf")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,94 @@
+name: Release Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout tag/ref
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12.7
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.7'
+          cache: 'pip'
+          cache-dependency-path: 'tools/src/requirements-build.txt'
+
+      - name: Install pinned dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r tools/src/requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fetch SHA-256 verified portable Tesseract (DLL-pruned)
+        shell: pwsh
+        run: ./tools/fetch_tesseract.ps1
+
+      - name: Clean-build pdf_translator.exe
+        shell: pwsh
+        run: ./tools/build_tool.ps1
+
+      - name: Verify full test suite (Windows PowerShell 5.1 + Python)
+        shell: powershell
+        run: ./tests/run_tests.ps1 -IncludePython
+
+      - name: Verify full test suite (PowerShell 7)
+        shell: pwsh
+        run: ./tests/run_tests.ps1
+
+      - name: Assemble luka-canvas-win-x64.zip (< 180 MB gate) and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageParent = Join-Path $env:RUNNER_TEMP ('luka_canvas_pkg_' + [Guid]::NewGuid().ToString('N'))
+          $stageRoot = Join-Path $stageParent 'luka-canvas'
+          [void][System.IO.Directory]::CreateDirectory($stageRoot)
+
+          $include = @(
+            'AGENTS.md', 'CLAUDE.md', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_LICENSES.md',
+            '.agents', '.claude', 'input', 'output',
+            'tools\_path_guards.ps1', 'tools\prepare_pdf.ps1', 'tools\render_pdf.ps1',
+            'tools\assets', 'tools\bin\tesseract', 'tools\pdf_translator'
+          )
+          foreach ($rel in $include) {
+            if (Test-Path -LiteralPath $rel) {
+              $dest = Join-Path $stageRoot $rel
+              $destParent = Split-Path $dest -Parent
+              if (-not (Test-Path -LiteralPath $destParent)) { [void][System.IO.Directory]::CreateDirectory($destParent) }
+              Copy-Item -LiteralPath $rel -Destination $dest -Recurse -Force
+            }
+          }
+
+          $distDir = Join-Path $env:RUNNER_TEMP 'luka_canvas_dist'
+          [void][System.IO.Directory]::CreateDirectory($distDir)
+          $zipPath = Join-Path $distDir 'luka-canvas-win-x64.zip'
+          Compress-Archive -Path $stageRoot -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $zipMb = (Get-Item -LiteralPath $zipPath).Length / 1MB
+          Write-Output ("Release archive size: {0:N1} MB" -f $zipMb)
+          if ($zipMb -gt 180.0) {
+            throw ("Release ZIP exceeds 180 MB safety ceiling ({0:N1} MB > 180 MB)" -f $zipMb)
+          }
+
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+          "$hash  luka-canvas-win-x64.zip" | Set-Content -LiteralPath (Join-Path $distDir 'SHA256SUMS.txt') -Encoding utf8
+          echo "DIST_DIR=$distDir" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.DIST_DIR }}\luka-canvas-win-x64.zip
+            ${{ env.DIST_DIR }}\SHA256SUMS.txt

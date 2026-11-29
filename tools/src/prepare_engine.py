@@ -1,0 +1,452 @@
+"""Phase 1 preparation: render 250 DPI pages, hybrid Native + Tesseract OCR extraction, style & barriers."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pymupdf
+from PIL import Image
+
+from layout_barriers import extract_vector_barriers
+from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
+from path_guards import assert_local_no_unc_path, resolve_safe_out_directory
+
+
+def parse_page_spec(spec: str, total_pages: int) -> list[int]:
+    """Parse a 1-based page specification like '1', '1,3,5' or '2-4,7' into sorted unique page numbers."""
+    raw = (spec or "").strip()
+    if not raw:
+        return list(range(1, total_pages + 1))
+    pages: set[int] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            pieces = tok.split("-", 1)
+            try:
+                start, end = int(pieces[0].strip()), int(pieces[1].strip())
+            except ValueError as exc:
+                raise ValueError(f"Invalid page range '{tok}' in '{spec}'") from exc
+            if start < 1 or end < start or end > total_pages:
+                raise ValueError(f"Page range '{tok}' out of valid range (1..{total_pages})")
+            pages.update(range(start, end + 1))
+        else:
+            try:
+                num = int(tok)
+            except ValueError as exc:
+                raise ValueError(f"Invalid page number '{tok}' in '{spec}'") from exc
+            if num < 1 or num > total_pages:
+                raise ValueError(f"Page number {num} out of valid range (1..{total_pages})")
+            pages.add(num)
+    if not pages:
+        raise ValueError(f"Empty page specification: '{spec}'")
+    return sorted(pages)
+
+
+def _angle_from_dir(dx: float, dy: float) -> int:
+    """Snap PyMuPDF line direction vector to 0, 90, 180, or 270 degrees CCW."""
+    ang = math.degrees(math.atan2(-dy, dx)) % 360.0
+    return int(round(ang / 90.0) * 90) % 360
+
+
+def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, Any]]:
+    """Extract native PDF text lines as spans in pixel coordinates (at target DPI)."""
+    d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+    spans: list[dict[str, Any]] = []
+    for blk in d.get("blocks", []):
+        if blk.get("type", 0) != 0:
+            continue
+        for line in blk.get("lines", []):
+            dx, dy = line.get("dir", (1.0, 0.0))
+            rot = _angle_from_dir(dx, dy)
+            parts = [s for s in line.get("spans", []) if (s.get("text") or "").strip()]
+            if not parts:
+                continue
+            txt = " ".join(s["text"].strip() for s in parts).strip()
+            if not txt:
+                continue
+            bx0 = min(s["bbox"][0] for s in parts) * scale
+            by0 = min(s["bbox"][1] for s in parts) * scale
+            bx1 = max(s["bbox"][2] for s in parts) * scale
+            by1 = max(s["bbox"][3] for s in parts) * scale
+            main = max(parts, key=lambda s: len(s.get("text", "")))
+            flags = int(main.get("flags", 0))
+            font_name = str(main.get("font", "")).lower()
+            is_bold = bool(flags & 16) or ("bold" in font_name) or ("black" in font_name)
+            color_int = int(main.get("color", 0))
+            color_hex = f"#{color_int:06X}"
+            size_px = max(10, int(round(float(main.get("size", 10.0)) * scale)))
+            spans.append({
+                "box": [int(round(bx0)), int(round(by0)), int(round(bx1)), int(round(by1))],
+                "text": txt,
+                "source": "native",
+                "likely_keep": is_likely_keep(txt),
+                "style": {
+                    "bold": is_bold,
+                    "size_px": size_px,
+                    "color": color_hex,
+                    "rotate": rot,
+                },
+            })
+    return spans
+
+
+def _estimate_ocr_style(img_rgb: np.ndarray, box: list[int]) -> dict[str, Any]:
+    """Infer approximate foreground color, size, and boldness of an OCR span from page pixels."""
+    h_img, w_img = img_rgb.shape[:2]
+    x1 = max(0, min(w_img - 1, box[0]))
+    y1 = max(0, min(h_img - 1, box[1]))
+    x2 = max(x1 + 1, min(w_img, box[2]))
+    y2 = max(y1 + 1, min(h_img, box[3]))
+    bh = max(1, y2 - y1)
+
+    rx1, ry1 = max(0, x1 - 4), max(0, y1 - 4)
+    rx2, ry2 = min(w_img, x2 + 4), min(h_img, y2 + 4)
+    ring_pixels = []
+    if y1 > ry1:
+        ring_pixels.append(img_rgb[ry1:y1, rx1:rx2].reshape(-1, 3))
+    if ry2 > y2:
+        ring_pixels.append(img_rgb[y2:ry2, rx1:rx2].reshape(-1, 3))
+    if x1 > rx1:
+        ring_pixels.append(img_rgb[y1:y2, rx1:x1].reshape(-1, 3))
+    if rx2 > x2:
+        ring_pixels.append(img_rgb[y1:y2, x2:rx2].reshape(-1, 3))
+
+    if ring_pixels:
+        ring = np.concatenate(ring_pixels, axis=0)
+        bg_lum = float(np.median(ring.mean(axis=1)))
+    else:
+        bg_lum = 255.0
+
+    patch = img_rgb[y1:y2, x1:x2].reshape(-1, 3)
+    lum = patch.mean(axis=1)
+    if bg_lum >= 128.0:
+        thresh = float(np.percentile(lum, 15))
+        fg_sel = patch[lum <= thresh]
+        ink_ratio = float(np.mean(lum < bg_lum - 50.0))
+    else:
+        thresh = float(np.percentile(lum, 85))
+        fg_sel = patch[lum >= thresh]
+        ink_ratio = float(np.mean(lum > bg_lum + 50.0))
+
+    if len(fg_sel) > 0:
+        med = np.median(fg_sel, axis=0)
+        r, g, b = (int(round(v)) for v in med)
+        if bg_lum >= 128.0 and max(r, g, b) < 55 and max(r, g, b) - min(r, g, b) < 20:
+            r, g, b = 17, 17, 17
+        elif bg_lum < 128.0 and min(r, g, b) > 215:
+            r, g, b = 255, 255, 255
+        color_hex = f"#{r:02X}{g:02X}{b:02X}"
+    else:
+        color_hex = "#111111" if bg_lum >= 128.0 else "#FFFFFF"
+
+    return {
+        "bold": ink_ratio >= 0.36,
+        "size_px": max(12, int(round(bh * 0.92))),
+        "color": color_hex,
+        "rotate": 0,
+    }
+
+
+def _box_iou(a: list[int], b: list[int]) -> float:
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    aa = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+    ab = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / float(aa + ab - inter)
+
+
+def _ocr_worker(args: tuple[str, str, str, int, int]) -> tuple[list[dict[str, Any]], str | None]:
+    """Top-level picklable worker for parallel Tesseract OCR across multiple pages."""
+    png_str, exe_str, td_str, psm, timeout_s = args
+    try:
+        words = run_tesseract_tsv(
+            Path(png_str),
+            Path(exe_str),
+            Path(td_str),
+            psm=psm,
+            timeout_seconds=timeout_s,
+        )
+        return words, None
+    except Exception as exc:  # noqa: BLE001 - isolate one page OCR failure/timeout without aborting multi-page prepare
+        return [], f"{type(exc).__name__}: {exc}"
+
+
+def prepare_pdf(
+    pdf_path: Path | str,
+    work_dir: Path | str,
+    *,
+    dpi: int = 250,
+    preview_max_px: int = 1600,
+    pages_spec: str = "",
+    force_ocr: bool = False,
+    ocr_timeout_seconds: int = 30,
+    project_root: Path | None = None,
+) -> dict[str, Any]:
+    """Prepare selected pages of `pdf_path`: 250 DPI PNGs, previews, barriers, and hybrid spans JSON."""
+    assert_local_no_unc_path(pdf_path, "-PdfPath")
+    assert_local_no_unc_path(work_dir, "-WorkDir")
+    abs_pdf = Path(os.path.abspath(str(pdf_path).strip()))
+    if not abs_pdf.is_file():
+        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+
+    safe_work = resolve_safe_out_directory(work_dir, param_name="-WorkDir", create=True)
+    pages_dir = safe_work / "pages"
+    previews_dir = safe_work / "previews"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    previews_dir.mkdir(parents=True, exist_ok=True)
+
+    scale = dpi / 72.0
+    staged: list[dict[str, Any]] = []
+    ocr_jobs: list[tuple[int, str]] = []
+
+    with pymupdf.open(abs_pdf) as doc:
+        total_pages = len(doc)
+        selected = parse_page_spec(pages_spec, total_pages)
+
+        for pno in selected:
+            page = doc[pno - 1]
+            tag = f"page_{pno:04d}"
+            png_path = pages_dir / f"{tag}.png"
+            prev_path = previews_dir / f"{tag}.jpg"
+
+            rect = page.rect
+            eff_scale = scale
+            if max(rect.width, rect.height) * eff_scale > 6000.0:
+                eff_scale = 6000.0 / max(rect.width, rect.height)
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(eff_scale, eff_scale), alpha=False)
+            pix.save(str(png_path))
+            w_px, h_px = pix.width, pix.height
+
+            with Image.open(png_path) as raw_im:
+                img_pil = raw_im.convert("RGB")
+                if max(w_px, h_px) > preview_max_px:
+                    ratio = preview_max_px / float(max(w_px, h_px))
+                    prev_img = img_pil.resize((int(w_px * ratio), int(h_px * ratio)), Image.Resampling.LANCZOS)
+                else:
+                    prev_img = img_pil
+                prev_img.save(str(prev_path), format="JPEG", quality=88)
+
+            h_lines, v_lines = extract_vector_barriers(page, eff_scale)
+            barriers_path = pages_dir / f"{tag}_barriers.json"
+            barriers_path.write_text(
+                json.dumps({"h_lines": h_lines, "v_lines": v_lines}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            native_spans = [] if force_ocr else _extract_native_spans(page, eff_scale)
+            native_word_count = sum(len(s["text"].split()) for s in native_spans)
+            need_ocr = force_ocr or (native_word_count < 30)
+
+            staged.append({
+                "page": pno,
+                "tag": tag,
+                "width_px": w_px,
+                "height_px": h_px,
+                "width_pt": round(rect.width, 2),
+                "height_pt": round(rect.height, 2),
+                "dpi": round(eff_scale * 72.0, 1),
+                "png_path": png_path,
+                "prev_path": prev_path,
+                "barriers_path": barriers_path,
+                "h_lines": h_lines,
+                "v_lines": v_lines,
+                "native_spans": native_spans,
+                "native_word_count": native_word_count,
+                "need_ocr": need_ocr,
+            })
+            if need_ocr:
+                ocr_jobs.append((len(staged) - 1, str(png_path)))
+
+    ocr_results: dict[int, tuple[list[dict[str, Any]], str | None]] = {}
+    if ocr_jobs:
+        tess_exe, tess_data = find_tesseract_bin(project_root)
+        worker_args = [(png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds) for _, png_s in ocr_jobs]
+        if len(ocr_jobs) == 1:
+            ocr_results[ocr_jobs[0][0]] = _ocr_worker(worker_args[0])
+        else:
+            max_workers = min(4, len(ocr_jobs), os.cpu_count() or 2)
+            with ProcessPoolExecutor(max_workers=max_workers) as pool:
+                for (st_idx, _), res in zip(ocr_jobs, pool.map(_ocr_worker, worker_args), strict=True):
+                    ocr_results[st_idx] = res
+
+    manifest_pages: list[dict[str, Any]] = []
+    for st_idx, st in enumerate(staged):
+        spans: list[dict[str, Any]] = []
+        ocr_warning: str | None = None
+        if st["need_ocr"]:
+            ocr_words, ocr_warning = ocr_results[st_idx]
+            ocr_spans = group_words_into_spans(ocr_words, v_lines=st["v_lines"])
+            mode = "ocr" if st["native_word_count"] < 15 else "hybrid"
+            with Image.open(st["png_path"]) as im_p:
+                img_rgb = np.array(im_p.convert("RGB"))
+            for s in ocr_spans:
+                s["source"] = "ocr"
+                s["style"] = _estimate_ocr_style(img_rgb, s["box"])
+                spans.append(s)
+            if st["native_spans"] and not force_ocr:
+                for ns in st["native_spans"]:
+                    if not any(_box_iou(ns["box"], os_["box"]) > 0.45 for os_ in spans):
+                        spans.append(ns)
+        else:
+            mode = "digital"
+            spans = st["native_spans"]
+
+        spans.sort(key=lambda s: (s["box"][1] // 16, s["box"][0]))
+        for s_idx, sp in enumerate(spans, start=1):
+            sp["id"] = f"S{s_idx}"
+
+        spans_payload = {
+            "page": st["page"],
+            "width_px": st["width_px"],
+            "height_px": st["height_px"],
+            "width_pt": st["width_pt"],
+            "height_pt": st["height_pt"],
+            "dpi": st["dpi"],
+            "mode": mode,
+            "ocr_warning": ocr_warning,
+            "preview_image": str(st["prev_path"]),
+            "spans": spans,
+        }
+        spans_path = pages_dir / f"{st['tag']}_spans.json"
+        spans_path.write_text(json.dumps(spans_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        manifest_pages.append({
+            "page": st["page"],
+            "mode": mode,
+            "width_px": st["width_px"],
+            "height_px": st["height_px"],
+            "width_pt": st["width_pt"],
+            "height_pt": st["height_pt"],
+            "dpi": st["dpi"],
+            "span_count": len(spans),
+            "translatable_hint_count": sum(1 for s in spans if not s["likely_keep"]),
+            "h_barriers": len(st["h_lines"]),
+            "v_barriers": len(st["v_lines"]),
+            "ocr_warning": ocr_warning,
+            "png": str(st["png_path"]),
+            "preview": str(st["prev_path"]),
+            "spans_json": str(spans_path),
+            "barriers_json": str(st["barriers_path"]),
+        })
+
+    # Merge into existing manifest if preparing incremental page ranges
+    manifest_path = safe_work / "manifest.json"
+    existing_by_page: dict[int, dict[str, Any]] = {}
+    if manifest_path.is_file():
+        try:
+            old_m = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            if old_m.get("source_pdf") == str(abs_pdf):
+                for p in old_m.get("pages", []):
+                    existing_by_page[int(p["page"])] = p
+        except (ValueError, KeyError, OSError):
+            pass
+    for p in manifest_pages:
+        existing_by_page[int(p["page"])] = p
+
+    manifest = {
+        "source_pdf": str(abs_pdf),
+        "total_pages": total_pages,
+        "dpi": dpi,
+        "pages": [existing_by_page[k] for k in sorted(existing_by_page)],
+    }
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+def ocr_region(
+    work_dir: Path | str,
+    page_no: int,
+    box: list[int] | tuple[int, int, int, int],
+    *,
+    rotate_probe: bool = False,
+    ocr_timeout_seconds: int = 30,
+    project_root: Path | None = None,
+) -> dict[str, Any]:
+    """Run high-res (2x upscaled) Tesseract OCR on one cropped region of `page_no` (optionally probing 90/270 deg)."""
+    assert_local_no_unc_path(work_dir, "-WorkDir")
+    safe_work = Path(os.path.abspath(str(work_dir).strip()))
+    tag = f"page_{page_no:04d}"
+    png_path = safe_work / "pages" / f"{tag}.png"
+    if not png_path.is_file():
+        raise FileNotFoundError(f"Prepared page PNG not found (run prepare first): {png_path}")
+
+    tess_exe, tess_data = find_tesseract_bin(project_root)
+    with Image.open(png_path) as im_p:
+        img = im_p.convert("RGB")
+        w_img, h_img = img.size
+        x1 = max(0, min(w_img - 1, int(box[0])))
+        y1 = max(0, min(h_img - 1, int(box[1])))
+        x2 = max(x1 + 1, min(w_img, int(box[2])))
+        y2 = max(y1 + 1, min(h_img, int(box[3])))
+        crop = img.crop((x1, y1, x2, y2))
+
+    # Upscale 2x for tiny CAD/axis labels
+    up_scale = 2
+    cw, ch = crop.size
+    up_crop = crop.resize((cw * up_scale, ch * up_scale), Image.Resampling.LANCZOS)
+
+    angles = (0, 90, 270) if rotate_probe else (0,)
+    best_angle = 0
+    best_score = -1.0
+    best_spans: list[dict[str, Any]] = []
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="luka_ocr_reg_") as tmp:
+        for ang in angles:
+            # Rotate clockwise to bring rotated text upright for Tesseract:
+            # 90 CCW text (reading bottom-to-top) becomes horizontal when rotated -90 (270 CCW).
+            if ang == 90:
+                probe_im = up_crop.rotate(-90, expand=True)
+            elif ang == 270:
+                probe_im = up_crop.rotate(90, expand=True)
+            else:
+                probe_im = up_crop
+            probe_path = Path(tmp) / f"probe_{ang}.png"
+            probe_im.save(str(probe_path))
+            words = run_tesseract_tsv(probe_path, tess_exe, tess_data, psm=11, timeout_seconds=ocr_timeout_seconds)
+            spans = group_words_into_spans(words)
+            score = sum(max(0.0, s["conf"]) * len(s["text"]) for s in spans)
+            if score > best_score:
+                best_score = score
+                best_angle = ang
+                # Map coordinates back to original 250 DPI page frame
+                pw, ph = probe_im.size
+                mapped: list[dict[str, Any]] = []
+                for sp in spans:
+                    bx1, by1, bx2, by2 = sp["box"]
+                    if ang == 0:
+                        px1, py1, px2, py2 = bx1 / up_scale, by1 / up_scale, bx2 / up_scale, by2 / up_scale
+                    elif ang == 90:
+                        # Undo -90 rotation (90 CW): (x, y) in probe -> (y, pw - x) in up_crop
+                        px1, px2 = by1 / up_scale, by2 / up_scale
+                        py1, py2 = (pw - bx2) / up_scale, (pw - bx1) / up_scale
+                    else:
+                        # Undo +90 rotation (90 CCW): (x, y) in probe -> (ph - y, x) in up_crop
+                        px1, px2 = (ph - by2) / up_scale, (ph - by1) / up_scale
+                        py1, py2 = bx1 / up_scale, bx2 / up_scale
+                    mapped.append({
+                        "box": [int(round(x1 + px1)), int(round(y1 + py1)), int(round(x1 + px2)), int(round(y1 + py2))],
+                        "text": sp["text"],
+                        "conf": sp["conf"],
+                        "rotate": ang,
+                    })
+                best_spans = mapped
+
+    return {
+        "page": page_no,
+        "region_box": [x1, y1, x2, y2],
+        "detected_rotate": best_angle,
+        "spans": best_spans,
+    }
