@@ -3,6 +3,8 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-11-29
 ### Added
 - Khởi tạo kiến trúc **Luka-Canvas** (công cụ dịch PDF giữ nguyên 100% bố cục, bảng biểu, số liệu và bản vẽ CAD cho AI Agent trên Windows x64, Python 3.12.7):
   - `prepare_engine.py`, `ocr_parser.py`, `layout_barriers.py`: chế độ lai tự động (đọc lớp chữ native cho PDF điện tử; tự kích hoạt Tesseract 5.4.0 `--psm 11` song song đa nhân cho trang scan hoặc PDF chữ chuyển đường cong vector), trích rào chắn đường viền bảng vector (gộp đoạn thẳng hàng), lọc nhiễu `|` dọc bảng, và fallback `ocr-region` phóng đại 2× kèm dò xoay 0°/90°/270°.
