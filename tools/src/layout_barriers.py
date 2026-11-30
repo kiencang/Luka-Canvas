@@ -153,49 +153,61 @@ def has_vertical_barrier_between(
 
 
 def _pixel_barrier_limit(
-    img_gray: np.ndarray,
+    img_gray: np.ndarray | None,
     box: tuple[int, int, int, int],
     side: str,
     max_probe: int,
-    bg_lum: float,
+    bg_lum: float | None,
+    *,
+    img_rgb: np.ndarray | None = None,
+    bg_rgb: tuple[int, int, int] | None = None,
 ) -> int:
-    """Probe outward on `side` ('left'|'right'|'top'|'bottom') for a sharp edge/border or foreign dark ink."""
-    h_img, w_img = img_gray.shape
+    """Probe outward on `side` ('left'|'right'|'top'|'bottom') for a border, color edge, or foreign ink."""
+    use_rgb = img_rgb is not None and bg_rgb is not None
+    if not use_rgb and (img_gray is None or bg_lum is None):
+        return max_probe
+    h_img, w_img = (img_rgb.shape[:2] if use_rgb else img_gray.shape[:2])  # type: ignore[union-attr]
     x1, y1, x2, y2 = box
     bh, bw = max(1, y2 - y1), max(1, x2 - x1)
-    # Trim 15% from perpendicular ends to avoid hitting corner artifacts while still catching cell walls
+    # Trim 12% from perpendicular ends to avoid hitting corner artifacts while still catching cell/pill walls
     my = max(1, int(bh * 0.12))
     mx = max(1, int(bw * 0.12))
     ya, yb = min(y2 - 1, y1 + my), max(y1 + 1, y2 - my)
     xa, xb = min(x2 - 1, x1 + mx), max(x1 + 1, x2 - mx)
-    diff_thresh = 28.0
+    # RGB distance catches light-gray borders on tinted badges/pills (e.g. #B5B6B6 on #DFEAF7, dist ~36)
+    rgb_thresh = 20.0
+    gray_thresh = 24.0
+    bg_vec = np.array(bg_rgb, dtype=np.float32) if use_rgb else None
 
     for step in range(1, max_probe + 1):
         if side == "left":
             x = x1 - step
             if x < 0:
                 return step - 1
-            strip = img_gray[ya:yb, x]
+            strip = img_rgb[ya:yb, x] if use_rgb else img_gray[ya:yb, x]  # type: ignore[index]
         elif side == "right":
             x = x2 + step - 1
             if x >= w_img:
                 return step - 1
-            strip = img_gray[ya:yb, x]
+            strip = img_rgb[ya:yb, x] if use_rgb else img_gray[ya:yb, x]  # type: ignore[index]
         elif side == "top":
             y = y1 - step
             if y < 0:
                 return step - 1
-            strip = img_gray[y, xa:xb]
+            strip = img_rgb[y, xa:xb] if use_rgb else img_gray[y, xa:xb]  # type: ignore[index]
         else:
             y = y2 + step - 1
             if y >= h_img:
                 return step - 1
-            strip = img_gray[y, xa:xb]
+            strip = img_rgb[y, xa:xb] if use_rgb else img_gray[y, xa:xb]  # type: ignore[index]
 
         if strip.size == 0:
             return step - 1
-        # Hit a border/edge or color transition (e.g. badge edge or table grid line)
-        changed = np.abs(strip.astype(np.float32) - bg_lum) > diff_thresh
+        if use_rgb:
+            dist = np.linalg.norm(strip.astype(np.float32) - bg_vec, axis=1)
+            changed = dist > rgb_thresh
+        else:
+            changed = np.abs(strip.astype(np.float32) - float(bg_lum)) > gray_thresh  # type: ignore[arg-type]
         if float(np.mean(changed)) >= 0.35 or int(np.sum(changed)) >= 6:
             return max(0, step - 1)
     return max_probe
@@ -238,6 +250,8 @@ def safe_expand_box(
     img_gray: np.ndarray | None = None,
     bg_lum: float | None = None,
     *,
+    img_rgb: np.ndarray | None = None,
+    bg_rgb: tuple[int, int, int] | None = None,
     max_pad_x: int = 18,
     max_pad_y: int = 8,
     border_margin: int = 3,
@@ -287,16 +301,16 @@ def safe_expand_box(
             elif oy1 >= y2:
                 lim_bottom = min(lim_bottom, max(0, oy1 - y2 - neighbor_margin))
 
-    # 4. Pixel-based border/badge/ink check (catches rounded badge edges, scanned borders, icons)
-    if img_gray is not None and bg_lum is not None:
+    # 4. Pixel-based border/badge/ink check (RGB catches light borders on tinted pills/cards)
+    if (img_rgb is not None and bg_rgb is not None) or (img_gray is not None and bg_lum is not None):
         if lim_left > 0:
-            lim_left = min(lim_left, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "left", lim_left + border_margin, bg_lum) - border_margin))
+            lim_left = min(lim_left, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "left", lim_left + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
         if lim_right > 0:
-            lim_right = min(lim_right, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "right", lim_right + border_margin, bg_lum) - border_margin))
+            lim_right = min(lim_right, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "right", lim_right + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
         if lim_top > 0:
-            lim_top = min(lim_top, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "top", lim_top + border_margin, bg_lum) - border_margin))
+            lim_top = min(lim_top, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "top", lim_top + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
         if lim_bottom > 0:
-            lim_bottom = min(lim_bottom, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "bottom", lim_bottom + border_margin, bg_lum) - border_margin))
+            lim_bottom = min(lim_bottom, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "bottom", lim_bottom + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
 
     return (x1 - lim_left, y1 - lim_top, x2 + lim_right, y2 + lim_bottom)
 
@@ -323,25 +337,47 @@ def detect_table_cells_around(
     h_lines: list[list[float]],
     v_lines: list[list[float]],
 ) -> dict[str, Any]:
-    """Return nearest enclosing vector barriers around `box` (tolerant to 4 px OCR border bleed)."""
-    x1, y1, x2, y2 = box
+    """Return nearest enclosing vector barriers around `box` (tolerant to minor OCR border bleed).
+
+    Also returns `top_seg` and `bottom_seg` and clamps left/right walls to the horizontal rule span
+    so open-edge side-by-side tables never grab a vertical border from an adjacent table across a gutter.
+    """
+    x1, y1, x2, y2 = trim_box_to_edge_barriers(box, h_lines, v_lines, edge_tol=8)
     cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
     bh, bw = max(1, y2 - y1), max(1, x2 - x1)
-    tol = 4.0
+    tol_x = min(6.0, 0.25 * bw)
+    tol_y = min(6.0, 0.25 * bh)
     left = max(
-        (vx for vx, vy0, _, vy1 in v_lines if vx <= min(cx - 2.0, x1 + tol) and min(y2, vy1) - max(y1, vy0) >= 0.35 * bh),
+        (vx for vx, vy0, _, vy1 in v_lines if vx <= min(cx - 2.0, x1 + tol_x) and min(y2, vy1) - max(y1, vy0) >= 0.35 * bh),
         default=None,
     )
     right = min(
-        (vx for vx, vy0, _, vy1 in v_lines if vx >= max(cx + 2.0, x2 - tol) and min(y2, vy1) - max(y1, vy0) >= 0.35 * bh),
+        (vx for vx, vy0, _, vy1 in v_lines if vx >= max(cx + 2.0, x2 - tol_x) and min(y2, vy1) - max(y1, vy0) >= 0.35 * bh),
         default=None,
     )
-    top = max(
-        (hy for hx0, hy, hx1, _ in h_lines if hy <= min(cy - 2.0, y1 + tol) and min(x2, hx1) - max(x1, hx0) >= 0.35 * bw),
-        default=None,
-    )
-    bottom = min(
-        (hy for hx0, hy, hx1, _ in h_lines if hy >= max(cy + 2.0, y2 - tol) and min(x2, hx1) - max(x1, hx0) >= 0.35 * bw),
-        default=None,
-    )
-    return {"left": left, "right": right, "top": top, "bottom": bottom}
+    top_candidates = [
+        seg for seg in h_lines if seg[1] <= min(cy - 2.0, y1 + tol_y) and min(x2, seg[2]) - max(x1, seg[0]) >= 0.35 * bw
+    ]
+    bottom_candidates = [
+        seg for seg in h_lines if seg[1] >= max(cy + 2.0, y2 - tol_y) and min(x2, seg[2]) - max(x1, seg[0]) >= 0.35 * bw
+    ]
+    top_seg = max(top_candidates, key=lambda s: s[1], default=None)
+    bottom_seg = min(bottom_candidates, key=lambda s: s[1], default=None)
+
+    # Ignore vertical walls that belong to another table outside the shared horizontal span of top/bottom rules
+    if top_seg is not None and bottom_seg is not None:
+        span_left = max(float(top_seg[0]), float(bottom_seg[0]))
+        span_right = min(float(top_seg[2]), float(bottom_seg[2]))
+        if left is not None and left < span_left - 3.0:
+            left = None
+        if right is not None and right > span_right + 3.0:
+            right = None
+
+    return {
+        "left": left,
+        "right": right,
+        "top": top_seg[1] if top_seg is not None else None,
+        "bottom": bottom_seg[1] if bottom_seg is not None else None,
+        "top_seg": top_seg,
+        "bottom_seg": bottom_seg,
+    }

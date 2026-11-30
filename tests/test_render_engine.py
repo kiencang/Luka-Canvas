@@ -125,8 +125,8 @@ class TestRenderEngine(unittest.TestCase):
             layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
             t_cell = next(r for r in layout["translated"] if r["id"] == "T_CELL")
             self.assertEqual(t_cell["text"], unicodedata.normalize("NFC", nfd_vi))
-            # Verify snapped cell covered x=43..197 (wiping stray ')' at x=185)
-            self.assertEqual(t_cell["box"], [43, 43, 197, 97])
+            # Verify snapped cell covered x=42..198 (wiping stray ')' at x=185 while preserving border at x=40,200)
+            self.assertEqual(t_cell["box"], [42, 42, 198, 98])
 
     def test_diagonal_split_cell_does_not_snap_full_rect(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_diag_test_") as td:
@@ -257,6 +257,201 @@ class TestRenderEngine(unittest.TestCase):
         doc.close()
         self.assertEqual(len(v_lines), 1, f"expected only real table wall, got {v_lines}")
         self.assertAlmostEqual(v_lines[0][0], 100.215 * scale, delta=2.0)
+
+    def test_horizontal_gradient_banner_erases_seamlessly(self) -> None:
+        arr = np.zeros((100, 320, 3), dtype=np.uint8)
+        left_rgb = np.array([235, 239, 248], dtype=np.float32)
+        right_rgb = np.array([208, 224, 237], dtype=np.float32)
+        for x in range(320):
+            t = x / 319.0
+            arr[:, x, :] = np.round(left_rgb * (1.0 - t) + right_rgb * t).astype(np.uint8)
+        orig = arr.copy()
+        box = (40, 25, 280, 75)
+        arr[35:65, 60:260, :] = 20  # dark banner title text
+
+        mode, bg_l, bg_r, fg = _sample_ring_and_mode(arr, box, None)
+        self.assertEqual(mode, "gradient_h")
+        self.assertIsNotNone(bg_r)
+        _erase_box(arr, box, mode, bg_l, bg_r, fg, orig_arr=arr)
+        # Reconstructed horizontal gradient must match original smoothly across left and right ends
+        self.assertLess(float(np.abs(arr[50, 50].astype(float) - orig[50, 50].astype(float)).max()), 3.0)
+        self.assertLess(float(np.abs(arr[50, 270].astype(float) - orig[50, 270].astype(float)).max()), 3.0)
+        self.assertGreater(int(arr[50, 50, 0]), int(arr[50, 270, 0]) + 10)
+
+    def test_white_cell_touching_gray_grid_line_never_triggers_false_gradient(self) -> None:
+        arr = np.full((100, 200, 3), 255, dtype=np.uint8)
+        # Gray horizontal table grid line sitting right above box (y=27..29)
+        arr[27:30, 10:190, :] = 175
+        box = (40, 30, 160, 70)
+        arr[40:60, 55:145, :] = 20
+        mode, bg, aux, _ = _sample_ring_and_mode(arr, box, None)
+        self.assertEqual(mode, "solid")
+        self.assertIsNone(aux)
+        self.assertGreaterEqual(min(bg), 250)
+
+    def test_optical_notosans_centering_in_pill_box_does_not_sag(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_opt_center_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+
+            # 48px tall pill box [20, 40, 420, 88] with light-blue fill #DFEAF7 and thin gray border #B5B6B6
+            im = Image.new("RGB", (460, 140), (255, 255, 255))
+            arr = np.array(im)
+            arr[40:88, 20:420, :] = np.array([223, 233, 246], dtype=np.uint8)
+            arr[40, 20:420, :] = arr[87, 20:420, :] = np.array([181, 182, 182], dtype=np.uint8)
+            arr[40:88, 20, :] = arr[40:88, 419, :] = np.array([181, 182, 182], dtype=np.uint8)
+            Image.fromarray(arr).save(work / "pages" / "page_0001.png")
+
+            (work / "pages" / "page_0001_barriers.json").write_text(
+                json.dumps({"h_lines": [], "v_lines": [], "diag_lines": []}), encoding="utf-8"
+            )
+            (work / "pages" / "page_0001_spans.json").write_text(
+                json.dumps({"page": 1, "width_px": 460, "height_px": 140, "spans": []}), encoding="utf-8"
+            )
+            trans = {
+                "page": 1,
+                "items": [
+                    {
+                        "id": "PILL",
+                        "box": [32, 42, 408, 86],
+                        "text": "Đa dạng phụ kiện lắp đặt",
+                        "bold": True,
+                        "color": "#111111",
+                        "size": 24,
+                        "align": "center",
+                        "valign": "middle",
+                        "expand": False,
+                    }
+                ],
+            }
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            res = render_page(1, work, self.fonts)
+            out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            pill_inner = out_arr[41:87, 25:415]
+            ink_ys = np.where(pill_inner.mean(axis=2) < 120)[0]
+            self.assertGreater(len(ink_ys), 20)
+            top_gap = int(ink_ys.min())
+            bot_gap = 45 - int(ink_ys.max())
+            # Must stay optically balanced (previous NotoSans cap_top bug gave top_gap=22, bot_gap=4!)
+            self.assertLessEqual(abs(top_gap - bot_gap), 8, f"pill text sagged: top_gap={top_gap}, bot_gap={bot_gap}")
+
+    def test_rgb_barrier_preserves_light_gray_pill_border_during_expand(self) -> None:
+        from layout_barriers import safe_expand_box
+
+        arr = np.full((120, 420, 3), 255, dtype=np.uint8)
+        arr[30:78, 30:390, :] = np.array([223, 233, 246], dtype=np.uint8)
+        arr[30:78, 30, :] = arr[30:78, 389, :] = np.array([181, 182, 182], dtype=np.uint8)
+        arr[30, 30:390, :] = arr[77, 30:390, :] = np.array([181, 182, 182], dtype=np.uint8)
+        expanded = safe_expand_box(
+            (40, 44, 380, 66),
+            [],
+            [],
+            [],
+            (420, 120),
+            img_rgb=arr,
+            bg_rgb=(223, 233, 246),
+            max_pad_x=24,
+            max_pad_y=12,
+            border_margin=3,
+        )
+        self.assertGreater(expanded[0], 30, f"expanded crossed left light-gray pill border: {expanded}")
+        self.assertLess(expanded[2], 389, f"expanded crossed right light-gray pill border: {expanded}")
+
+    def test_open_side_table_cell_snaps_and_wipes_stray_right_paren(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_open_cell_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+
+            im = Image.new("RGB", (340, 140), (255, 255, 255))
+            draw = ImageDraw.Draw(im)
+            # Open-right table header: top & bottom rules [40..300], left divider at x=40, NO right border at x=300
+            draw.line([40, 40, 300, 40], fill=(0, 0, 0), width=1)
+            draw.line([40, 76, 300, 76], fill=(0, 0, 0), width=1)
+            draw.line([40, 40, 40, 120], fill=(0, 0, 0), width=1)
+            draw.text((284, 50), ")", fill=(0, 0, 0))
+            im.save(work / "pages" / "page_0001.png")
+
+            barriers = {
+                "h_lines": [[40.0, 40.0, 300.0, 40.0], [40.0, 76.0, 300.0, 76.0]],
+                "v_lines": [[40.0, 40.0, 40.0, 120.0]],
+                "diag_lines": [],
+            }
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps(barriers), encoding="utf-8")
+            spans = {
+                "page": 1,
+                "width_px": 340,
+                "height_px": 140,
+                "spans": [
+                    {"id": "S1", "box": [80, 48, 260, 68], "text": "Operating pressure(MPa", "style": {"bold": True, "size_px": 20, "color": "#111111", "rotate": 0}},
+                ],
+            }
+            (work / "pages" / "page_0001_spans.json").write_text(json.dumps(spans), encoding="utf-8")
+            trans = {"page": 1, "items": [{"id": "HDR", "span_ids": ["S1"], "text": "Áp suất làm việc (MPa)", "align": "center"}]}
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            res = render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            self.assertEqual(layout["translated"][0]["box"], [42, 42, 298, 74])
+            out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            # Stray ')' at x=284..294 must be wiped completely white
+            self.assertGreater(float(out_arr[50:66, 282:295].mean()), 245.0)
+
+    def test_sibling_cohesion_and_ocr_glyph_class_size_normalization(self) -> None:
+        from prepare_engine import _estimate_ocr_style
+
+        # Glyph-class size estimation: cap-only (h=19) and cap+descender (h=24) map to same ~25-26px em-size
+        img = np.full((100, 300, 3), 255, dtype=np.uint8)
+        st_cap = _estimate_ocr_style(img, [20, 20, 260, 39], "In accordance with JIS standard")
+        st_desc = _estimate_ocr_style(img, [20, 50, 260, 74], "Two kinds of rod type")
+        self.assertLessEqual(abs(st_cap["size_px"] - st_desc["size_px"]), 2, (st_cap, st_desc))
+
+        # Sibling cohesion locks uniform size_px & font_family across a multi-bullet list
+        with tempfile.TemporaryDirectory(prefix="luka_cohesion_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+            Image.new("RGB", (600, 360), (255, 255, 255)).save(work / "pages" / "page_0001.png")
+            (work / "pages" / "page_0001_barriers.json").write_text(
+                json.dumps({"h_lines": [], "v_lines": [], "diag_lines": []}), encoding="utf-8"
+            )
+            spans = {
+                "page": 1,
+                "width_px": 600,
+                "height_px": 360,
+                "spans": [
+                    {"id": "S1", "box": [40, 30, 540, 50], "text": "Line 1a", "style": {"bold": False, "size_px": 21, "color": "#111111", "rotate": 0}},
+                    {"id": "S2", "box": [40, 58, 300, 78], "text": "Line 1b", "style": {"bold": False, "size_px": 21, "color": "#111111", "rotate": 0}},
+                    {"id": "S3", "box": [40, 100, 540, 120], "text": "Line 2a", "style": {"bold": False, "size_px": 21, "color": "#111111", "rotate": 0}},
+                    {"id": "S4", "box": [40, 128, 540, 148], "text": "Line 2b", "style": {"bold": False, "size_px": 21, "color": "#111111", "rotate": 0}},
+                    {"id": "S5", "box": [40, 170, 540, 190], "text": "Line 3a", "style": {"bold": False, "size_px": 20, "color": "#111111", "rotate": 0}},
+                    {"id": "S6", "box": [40, 198, 420, 218], "text": "Line 3b", "style": {"bold": False, "size_px": 20, "color": "#111111", "rotate": 0}},
+                ],
+            }
+            (work / "pages" / "page_0001_spans.json").write_text(json.dumps(spans), encoding="utf-8")
+            trans = {
+                "page": 1,
+                "items": [
+                    {"id": "B1", "span_ids": ["S1", "S2"], "text": "1. Chọn xi-lanh có dư tải.", "align": "left"},
+                    {
+                        "id": "B2",
+                        "span_ids": ["S3", "S4"],
+                        "text": "2. Trong môi trường nhiệt độ rất cao hoặc ăn mòn mạnh, cần chọn đúng dòng xi-lanh chịu nhiệt và chống ăn mòn tương ứng cho hệ thống.",
+                        "align": "left",
+                    },
+                    {"id": "B3", "span_ids": ["S5", "S6"], "text": "3. Lọc khí nén đến mức 40µm trở xuống trước khi vận hành.", "align": "left"},
+                ],
+            }
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+
+            render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            sizes = {r["size_px"] for r in layout["translated"]}
+            fams = {r["font_family"] for r in layout["translated"]}
+            self.assertEqual(len(sizes), 1, f"sibling list bullets must share uniform size: {layout['translated']}")
+            self.assertEqual(len(fams), 1, f"sibling list bullets must share uniform family: {layout['translated']}")
 
 
 if __name__ == "__main__":

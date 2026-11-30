@@ -119,12 +119,29 @@ class FontRegistry:
             ("condensed", True): _read_ttf_cmap(self.paths[("condensed", True)]),
         }
         self._cache: dict[tuple[str, bool, int], ImageFont.FreeTypeFont] = {}
+        self._cap_cache: dict[tuple[str, bool, int], tuple[int, int, int]] = {}
 
     def get(self, family: str, bold: bool, size: int) -> ImageFont.FreeTypeFont:
         key = (family, bold, max(6, int(size)))
         if key not in self._cache:
             self._cache[key] = ImageFont.truetype(str(self.paths[(family, bold)]), key[2])
         return self._cache[key]
+
+    def cap_metrics(self, family: str, bold: bool, size: int) -> tuple[int, int, int]:
+        """Return `(cap_top, cap_bot, cap_h)` of capital 'H' in pixels for optical NotoSans alignment."""
+        key = (family, bold, max(6, int(size)))
+        if key not in self._cap_cache:
+            bb = self.get(family, bold, key[2]).getbbox("H")
+            self._cap_cache[key] = (int(bb[1]), int(bb[3]), max(1, int(bb[3] - bb[1])))
+        return self._cap_cache[key]
+
+    def line_ink_vbounds(self, text: str, family: str, bold: bool, size: int) -> tuple[int, int]:
+        """Return actual vertical inked `(ink_top, ink_bot)` of `text` relative to draw y=0."""
+        if not text.strip():
+            ct, cb, _ = self.cap_metrics(family, bold, size)
+            return ct, cb
+        bb = self.get(family, bold, size).getbbox(text)
+        return int(bb[1]), int(bb[3])
 
     def split_runs(self, text: str, family: str, bold: bool) -> list[tuple[str, str]]:
         """Split a line into `(family_name, substring)` runs, falling back per-character to DejaVuSans."""
@@ -187,53 +204,84 @@ def _parse_hex_color(color_str: str | None) -> tuple[int, int, int] | None:
     return None
 
 
+def _strip_inlier_stats(strip: np.ndarray) -> tuple[np.ndarray, float, tuple[int, int, int]] | None:
+    """Return `(inlier_pixels, channel_std, median_rgb)` for one ring strip, or None if too small."""
+    if len(strip) < 4:
+        return None
+    slum = strip.mean(axis=1)
+    smed = float(np.median(slum))
+    sinl = strip[np.abs(slum - smed) <= 25.0]
+    use = sinl if len(sinl) >= max(4, int(0.5 * len(strip))) else strip
+    sstd = float(np.std(use.astype(np.float32), axis=0).mean())
+    srgb = tuple(int(round(v)) for v in np.median(use, axis=0))
+    return use, sstd, srgb
+
+
+def _rgb_dist(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    return float(np.linalg.norm(np.array(a, dtype=np.float32) - np.array(b, dtype=np.float32)))
+
+
 def _sample_ring_and_mode(
     arr: np.ndarray,
     box: tuple[int, int, int, int],
     fg_rgb: tuple[int, int, int] | None,
+    *,
+    clip_bounds: tuple[int, int, int, int] | None = None,
 ) -> tuple[str, tuple[int, int, int], tuple[int, int, int] | None, tuple[int, int, int]]:
-    """Inspect a thin ring around `box` and decide erasure mode + background/foreground RGBs.
+    """Inspect a thin ring around `box` (clamped inside `clip_bounds`) and decide erasure mode + RGBs.
 
-    Returns `(detected_mode, bg_rgb, bottom_rgb_if_gradient, fg_rgb)`.
+    Returns `(detected_mode, bg_rgb, aux_rgb_if_gradient, fg_rgb)`.
+    Supports `solid`, `gradient_v` (top->bottom), `gradient_h` (left->right), and `stroke_mask`.
+    Cross-axis corroboration prevents table grid lines on one edge from triggering false gradients.
     """
     h_img, w_img = arr.shape[:2]
     x1, y1, x2, y2 = box
     x1, y1 = max(0, x1), max(0, y1)
     x2, y2 = min(w_img, max(x1 + 1, x2)), min(h_img, max(y1 + 1, y2))
 
-    # Ring 2-3 px outside box (clamped to image)
-    pad = 3
-    rx1, ry1 = max(0, x1 - pad), max(0, y1 - pad)
-    rx2, ry2 = min(w_img, x2 + pad), min(h_img, y2 + pad)
+    # Clamp ring inside enclosing cell/page bounds so sampling never steps onto vector table grid lines
+    min_x, min_y, max_x, max_y = (0, 0, w_img, h_img)
+    if clip_bounds is not None:
+        min_x = max(0, min(x1, clip_bounds[0]))
+        min_y = max(0, min(y1, clip_bounds[1]))
+        max_x = min(w_img, max(x2, clip_bounds[2]))
+        max_y = min(h_img, max(y2, clip_bounds[3]))
 
-    top_strip = arr[ry1:y1, rx1:rx2].reshape(-1, 3) if y1 > ry1 else np.empty((0, 3), dtype=np.uint8)
-    bot_strip = arr[y2:ry2, rx1:rx2].reshape(-1, 3) if ry2 > y2 else np.empty((0, 3), dtype=np.uint8)
-    left_strip = arr[y1:y2, rx1:x1].reshape(-1, 3) if x1 > rx1 else np.empty((0, 3), dtype=np.uint8)
-    right_strip = arr[y1:y2, x2:rx2].reshape(-1, 3) if rx2 > x2 else np.empty((0, 3), dtype=np.uint8)
+    pad = 3
+    rx1, ry1 = max(min_x, x1 - pad), max(min_y, y1 - pad)
+    rx2, ry2 = min(max_x, x2 + pad), min(max_y, y2 + pad)
+
+    top_2d = arr[ry1:y1, rx1:rx2] if y1 > ry1 else np.empty((0, 0, 3), dtype=np.uint8)
+    bot_2d = arr[y2:ry2, rx1:rx2] if ry2 > y2 else np.empty((0, 0, 3), dtype=np.uint8)
+    left_2d = arr[y1:y2, rx1:x1] if x1 > rx1 else np.empty((0, 0, 3), dtype=np.uint8)
+    right_2d = arr[y1:y2, x2:rx2] if rx2 > x2 else np.empty((0, 0, 3), dtype=np.uint8)
+
+    top_strip = top_2d.reshape(-1, 3)
+    bot_strip = bot_2d.reshape(-1, 3)
+    left_strip = left_2d.reshape(-1, 3)
+    right_strip = right_2d.reshape(-1, 3)
 
     ring_parts = [p for p in (top_strip, bot_strip, left_strip, right_strip) if len(p) > 0]
     patch = arr[y1:y2, x1:x2].reshape(-1, 3)
 
-    # Evaluate each ring side separately so a nearby CAD drawing on ONE side (e.g. above "Male thread")
-    # does not falsely trigger stroke_mask when the remaining sides are clean uniform background.
-    side_stats: list[tuple[np.ndarray, float, tuple[int, int, int]]] = []
-    for strip in (top_strip, bot_strip, left_strip, right_strip):
-        if len(strip) < 4:
-            continue
-        slum = strip.mean(axis=1)
-        smed = float(np.median(slum))
-        sinl = strip[np.abs(slum - smed) <= 25.0]
-        use = sinl if len(sinl) >= max(4, int(0.5 * len(strip))) else strip
-        sstd = float(np.std(use.astype(np.float32), axis=0).mean())
-        srgb = tuple(int(round(v)) for v in np.median(use, axis=0))
-        side_stats.append((use, sstd, srgb))
+    named_stats: dict[str, tuple[np.ndarray, float, tuple[int, int, int]]] = {}
+    for name, strip in (("top", top_strip), ("bot", bot_strip), ("left", left_strip), ("right", right_strip)):
+        st = _strip_inlier_stats(strip)
+        if st is not None:
+            named_stats[name] = st
 
-    clean_sides = [st for st in side_stats if st[1] <= 14.0]
-    if len(clean_sides) >= 2:
-        # Take median across the clean sides (ignoring any single side touching a CAD drawing or border)
-        clean_pixels = np.concatenate([st[0] for st in clean_sides], axis=0)
+    clean_items = [(n, st) for n, st in named_stats.items() if st[1] <= 14.0]
+    if len(clean_items) >= 2:
+        # Consensus cluster: if 3 clean sides agree while 1 outlier side hit a border/graphic, use the cluster
+        best_cluster = [clean_items[0]]
+        for _, cand in clean_items:
+            cl = [it for it in clean_items if _rgb_dist(it[1][2], cand[2]) <= 22.0]
+            if len(cl) > len(best_cluster):
+                best_cluster = cl
+        use_items = best_cluster if len(best_cluster) >= 2 else clean_items
+        clean_pixels = np.concatenate([st[0] for _, st in use_items], axis=0)
         bg_rgb = tuple(int(round(v)) for v in np.median(clean_pixels, axis=0))
-        ring_std = float(np.mean([st[1] for st in clean_sides]))
+        ring_std = float(np.mean([st[1] for _, st in use_items]))
     elif ring_parts:
         ring = np.concatenate(ring_parts, axis=0)
         rlum = ring.mean(axis=1)
@@ -263,20 +311,52 @@ def _sample_ring_and_mode(
             if min(fg_rgb) > 215:
                 fg_rgb = (255, 255, 255)
 
-    # Check smooth vertical gradient (e.g. shaded catalog header banners)
-    if len(top_strip) >= 10 and len(bot_strip) >= 10:
-        t_lum = top_strip.mean(axis=1)
-        b_lum = bot_strip.mean(axis=1)
-        t_in = top_strip[np.abs(t_lum - np.median(t_lum)) <= 25.0]
-        b_in = bot_strip[np.abs(b_lum - np.median(b_lum)) <= 25.0]
-        if len(t_in) >= 6 and len(b_in) >= 6:
-            t_std = float(np.std(t_in.astype(np.float32), axis=0).mean())
-            b_std = float(np.std(b_in.astype(np.float32), axis=0).mean())
-            top_rgb = tuple(int(round(v)) for v in np.median(t_in, axis=0))
-            bot_rgb = tuple(int(round(v)) for v in np.median(b_in, axis=0))
-            delta = float(np.max(np.abs(np.array(top_rgb) - np.array(bot_rgb))))
-            if t_std <= 14.0 and b_std <= 14.0 and 4.0 <= delta <= 90.0:
+    # Check smooth vertical gradient (top -> bottom) WITH cross-axis corroboration against table borders
+    if "top" in named_stats and "bot" in named_stats and len(top_strip) >= 10 and len(bot_strip) >= 10:
+        _, t_std, top_rgb = named_stats["top"]
+        _, b_std, bot_rgb = named_stats["bot"]
+        delta_v = float(np.max(np.abs(np.array(top_rgb) - np.array(bot_rgb))))
+        if t_std <= 14.0 and b_std <= 14.0 and 4.0 <= delta_v <= 95.0:
+            mid_v = tuple(int(round(0.5 * (top_rgb[k] + bot_rgb[k]))) for k in range(3))
+            rgb_span = max(12.0, _rgb_dist(top_rgb, bot_rgb))
+            # Reject when left/right sides are uniform flat color matching only ONE edge (border artifact!)
+            corroborated = True
+            for side_name in ("left", "right"):
+                if side_name in named_stats:
+                    _, s_std, s_rgb = named_stats[side_name]
+                    if s_std <= 14.0:
+                        d_mid = _rgb_dist(s_rgb, mid_v)
+                        d_top = _rgb_dist(s_rgb, top_rgb)
+                        d_bot = _rgb_dist(s_rgb, bot_rgb)
+                        if d_mid > max(16.0, 0.42 * rgb_span) and min(d_top, d_bot) < 6.0 and max(d_top, d_bot) > 16.0:
+                            corroborated = False
+                            break
+            if corroborated:
                 return "gradient_v", top_rgb, bot_rgb, fg_rgb
+
+    # Check smooth horizontal gradient (left -> right, e.g. shaded catalog/slide header banners)
+    if "left" in named_stats and "right" in named_stats and len(left_strip) >= 8 and len(right_strip) >= 8:
+        _, l_std, left_rgb = named_stats["left"]
+        _, r_std, right_rgb = named_stats["right"]
+        delta_h = float(np.max(np.abs(np.array(left_rgb) - np.array(right_rgb))))
+        if l_std <= 14.0 and r_std <= 14.0 and 4.0 <= delta_h <= 95.0:
+            mid_h = tuple(int(round(0.5 * (left_rgb[k] + right_rgb[k]))) for k in range(3))
+            rgb_span = max(12.0, _rgb_dist(left_rgb, right_rgb))
+            corroborated = True
+            for strip_2d, side_name in ((top_2d, "top"), (bot_2d, "bot")):
+                if strip_2d.size >= 24 and strip_2d.shape[1] >= 12:
+                    q = max(3, strip_2d.shape[1] // 4)
+                    q_left = tuple(int(round(v)) for v in np.median(strip_2d[:, :q, :].reshape(-1, 3), axis=0))
+                    q_right = tuple(int(round(v)) for v in np.median(strip_2d[:, -q:, :].reshape(-1, 3), axis=0))
+                    # On a true horizontal gradient, top/bot left quarter matches left_rgb & right quarter matches right_rgb
+                    if _rgb_dist(q_left, left_rgb) > max(18.0, 0.45 * rgb_span) or _rgb_dist(q_right, right_rgb) > max(18.0, 0.45 * rgb_span):
+                        if side_name in named_stats and named_stats[side_name][1] <= 14.0:
+                            s_rgb = named_stats[side_name][2]
+                            if _rgb_dist(s_rgb, mid_h) > max(16.0, 0.42 * rgb_span):
+                                corroborated = False
+                                break
+            if corroborated:
+                return "gradient_h", left_rgb, right_rgb, fg_rgb
 
     if ring_std >= 24.0:
         return "stroke_mask", bg_rgb, None, fg_rgb
@@ -303,6 +383,9 @@ def _erase_box(
     bg_rgb: tuple[int, int, int],
     bot_rgb: tuple[int, int, int] | None,
     fg_rgb: tuple[int, int, int],
+    *,
+    orig_arr: np.ndarray | None = None,
+    clip_bounds: tuple[int, int, int, int] | None = None,
 ) -> None:
     """Erase original text inside `box` in-place on `arr` (H, W, 3) uint8."""
     x1, y1, x2, y2 = box
@@ -318,6 +401,37 @@ def _erase_box(
         arr[y1:y2, x1:x2, :] = grad[:, None, :]
         return
 
+    if mode == "gradient_h" and bot_rgb is not None and bw >= 2:
+        # When pristine top/bottom strips around `box` agree per column, reconstruct even non-linear
+        # multi-stop horizontal banners (e.g. corporate header bars) with 0 RGB discontinuity.
+        src = orig_arr if orig_arr is not None else arr
+        h_img, w_img = src.shape[:2]
+        min_y = clip_bounds[1] if clip_bounds is not None else 0
+        max_y = clip_bounds[3] if clip_bounds is not None else h_img
+        ry1, ry2 = max(min_y, y1 - 3), min(max_y, y2 + 3)
+        used_per_col = False
+        if y1 > ry1 and ry2 > y2 and bw >= 8:
+            t_col = np.median(src[ry1:y1, x1:x2, :], axis=0).astype(np.float32)
+            b_col = np.median(src[y2:ry2, x1:x2, :], axis=0).astype(np.float32)
+            col_diff = np.linalg.norm(t_col - b_col, axis=1)
+            if float(np.median(col_diff)) <= 12.0 and float(np.percentile(col_diff, 90)) <= 24.0:
+                col_rgb = 0.5 * (t_col + b_col)
+                # Replace any localized outlier columns via linear fallback between endpoints
+                bad = col_diff > 18.0
+                if np.any(bad) and not np.all(bad):
+                    good_idx = np.where(~bad)[0]
+                    for ch in range(3):
+                        col_rgb[bad, ch] = np.interp(np.where(bad)[0], good_idx, col_rgb[good_idx, ch])
+                arr[y1:y2, x1:x2, :] = np.clip(np.round(col_rgb), 0, 255).astype(np.uint8)[None, :, :]
+                used_per_col = True
+        if not used_per_col:
+            left_v = np.array(bg_rgb, dtype=np.float32)
+            right_v = np.array(bot_rgb, dtype=np.float32)
+            t = np.linspace(0.0, 1.0, bw, dtype=np.float32)[:, None]
+            grad = np.clip(np.round(left_v * (1.0 - t) + right_v * t), 0, 255).astype(np.uint8)
+            arr[y1:y2, x1:x2, :] = grad[None, :, :]
+        return
+
     if mode == "stroke_mask":
         patch = arr[y1:y2, x1:x2, :].astype(np.float32)
         fg_v = np.array(fg_rgb, dtype=np.float32)
@@ -325,7 +439,7 @@ def _erase_box(
         dist_fg = np.linalg.norm(patch - fg_v, axis=2)
         dist_bg = np.linalg.norm(patch - bg_v, axis=2)
         # Pixels genuinely close to text ink color (preserves colored CAD lines like blue/red on white)
-        ink_mask = (dist_fg <= 115.0) & (dist_fg < dist_bg * 0.75) & (dist_bg > 30.0)
+        ink_mask = (dist_fg <= 120.0) & (dist_fg < dist_bg * 0.78) & (dist_bg > 24.0)
         ink_mask = _dilate_mask_3x3(ink_mask, iterations=1)
         bg_pixels = arr[y1:y2, x1:x2, :][~ink_mask]
         fill_rgb = tuple(int(round(v)) for v in np.median(bg_pixels, axis=0)) if len(bg_pixels) >= 12 else bg_rgb
@@ -366,6 +480,57 @@ def _wrap_text(
     return out_lines
 
 
+def _calc_line_h(size: int, orig_pitch: float | None, in_cell: bool) -> float:
+    """Compute line pitch matching original paragraph spacing while guarding Vietnamese diacritics."""
+    min_h = size * (1.14 if in_cell else 1.20)
+    if orig_pitch is not None and not in_cell:
+        return max(min_h, min(float(orig_pitch), size * 1.48))
+    return min_h
+
+
+def _estimate_orig_line_pitch(ref_spans: list[dict[str, Any]]) -> float | None:
+    """Estimate vertical line-to-line pitch from multi-line source spans (None for single-line)."""
+    if len(ref_spans) < 2:
+        return None
+    ordered = sorted(ref_spans, key=lambda s: 0.5 * (s["box"][1] + s["box"][3]))
+    line_cys: list[list[float]] = []
+    line_hs: list[float] = []
+    for sp in ordered:
+        cy = 0.5 * (sp["box"][1] + sp["box"][3])
+        h = max(8.0, float(sp["box"][3] - sp["box"][1]))
+        if line_cys and abs(cy - (sum(line_cys[-1]) / len(line_cys[-1]))) <= 0.55 * max(h, line_hs[-1]):
+            line_cys[-1].append(cy)
+            line_hs[-1] = max(line_hs[-1], h)
+        else:
+            line_cys.append([cy])
+            line_hs.append(h)
+    if len(line_cys) < 2:
+        return None
+    centers = [sum(g) / len(g) for g in line_cys]
+    diffs = [centers[i + 1] - centers[i] for i in range(len(centers) - 1) if centers[i + 1] > centers[i] + 6.0]
+    if not diffs:
+        return None
+    return float(np.median(diffs))
+
+
+def _measure_block_ink_h(
+    lines: list[str],
+    fonts: FontRegistry,
+    family: str,
+    bold: bool,
+    size: int,
+    line_h: float,
+) -> float:
+    """Measure true FreeType vertical inked span of `lines` (avoids NotoSans's 35% empty head-air bias)."""
+    if not lines:
+        return 0.0
+    first_t, first_b = fonts.line_ink_vbounds(lines[0], family, bold, size)
+    if len(lines) == 1:
+        return float(max(1, first_b - first_t))
+    _, last_b = fonts.line_ink_vbounds(lines[-1], family, bold, size)
+    return float((len(lines) - 1) * line_h + max(1, last_b - first_t))
+
+
 def _layout_fit(
     text: str,
     fonts: FontRegistry,
@@ -377,41 +542,50 @@ def _layout_fit(
     min_size: int,
     hard_floor: int,
     multiline: bool,
+    orig_pitch: float | None = None,
+    in_cell: bool = False,
+    force_family: str | None = None,
 ) -> tuple[str, int, list[str], bool, float]:
     """Choose best `(family, size, lines, overflowed, overflow_px)` fitting `text` in `(box_w, box_h)`.
 
-    Tries `normal` NotoSans first; if tight cells force heavy shrinking, tries `condensed` NotoSans
-    and keeps it when it achieves a noticeably larger, crisper font size.
+    Measures actual FreeType inked height (`_measure_block_ink_h`) so NotoSans's 35% head-air
+    does not artificially shrink single-line labels, and switches early to NotoSans-Condensed
+    (-18% width, 100% cap-height) before shrinking font height in tight cells.
     """
 
     def _try_family(family: str) -> tuple[int, list[str], bool, float]:
         lo, hi = hard_floor, max(hard_floor, max_size)
         best: tuple[int, list[str]] | None = None
+        h_slack = 2.0 if not multiline else 3.0
         while lo <= hi:
             mid = (lo + hi) // 2
             lines = _wrap_text(text, fonts, family, bold, mid, max(4.0, box_w - 2.0), multiline)
             max_lw = max((fonts.measure_line(ln, family, bold, mid) for ln in lines), default=0.0)
-            line_h = mid * 1.18
-            tot_h = (len(lines) - 1) * line_h + mid * 1.05
-            if max_lw <= box_w and tot_h <= box_h + 2.0:
+            lh = _calc_line_h(mid, orig_pitch, in_cell)
+            vis_h = _measure_block_ink_h(lines, fonts, family, bold, mid, lh)
+            if max_lw <= box_w and vis_h <= box_h + h_slack:
                 best = (mid, lines)
                 lo = mid + 1
             else:
                 hi = mid - 1
         if best is not None:
             return best[0], best[1], False, 0.0
-        # Even at hard_floor it overflows -> compute overflow amount for Auto-QA
         lines = _wrap_text(text, fonts, family, bold, hard_floor, max(4.0, box_w - 2.0), multiline)
         max_lw = max((fonts.measure_line(ln, family, bold, hard_floor) for ln in lines), default=0.0)
-        tot_h = (len(lines) - 1) * (hard_floor * 1.18) + hard_floor * 1.05
-        ov_px = max(max_lw - box_w, tot_h - (box_h + 2.0), 0.0)
+        lh = _calc_line_h(hard_floor, orig_pitch, in_cell)
+        vis_h = _measure_block_ink_h(lines, fonts, family, bold, hard_floor, lh)
+        ov_px = max(max_lw - box_w, vis_h - (box_h + h_slack), 0.0)
         return hard_floor, lines, True, ov_px
+
+    if force_family in ("normal", "condensed"):
+        sz, lns, ov, ovpx = _try_family(force_family)
+        return force_family, sz, lns, ov, ovpx
 
     n_size, n_lines, n_ov, n_ovpx = _try_family("normal")
     explicit_lines = text.count("\n") + 1
     n_extra_wraps = len(n_lines) > explicit_lines
-    # Try NotoSans-Condensed when normal had to shrink notably, overflowed, or broke explicit short lines
-    if n_ov or n_extra_wraps or n_size < int(round(max_size * 0.88)) or n_size < min_size:
+    # Try NotoSans-Condensed early whenever normal had to shrink >= 2px, overflowed, or broke short lines
+    if n_ov or n_extra_wraps or n_size <= max_size - 2 or n_size < min_size:
         c_size, c_lines, c_ov, c_ovpx = _try_family("condensed")
         c_extra_wraps = len(c_lines) > explicit_lines
         if (
@@ -422,6 +596,197 @@ def _layout_fit(
         ):
             return "condensed", c_size, c_lines, c_ov, c_ovpx
     return "normal", n_size, n_lines, n_ov, n_ovpx
+
+
+def _optical_start_y(
+    lines: list[str],
+    fonts: FontRegistry,
+    family: str,
+    bold: bool,
+    size: int,
+    line_h: float,
+    th: int,
+    valign: str,
+    *,
+    clipped_buffer: bool = False,
+) -> float:
+    """Compute optical draw y offset compensating for NotoSans's 35% cap_top head bearing."""
+    cap_top, cap_bot, cap_h = fonts.cap_metrics(family, bold, size)
+    if not lines:
+        return 0.0
+    first_t, first_b = fonts.line_ink_vbounds(lines[0], family, bold, size)
+    _, last_b = fonts.line_ink_vbounds(lines[-1], family, bold, size)
+    n = len(lines)
+    ink_bot_rel = (n - 1) * line_h + last_b
+    ink_h = max(1.0, ink_bot_rel - first_t)
+    cap_block_h = (n - 1) * line_h + cap_h
+
+    if valign == "top":
+        y0 = -float(cap_top)
+        if clipped_buffer and (y0 + first_t) < 0.0:
+            y0 = -float(first_t)
+        return y0
+    if valign == "bottom":
+        y0 = float(th) - (n - 1) * line_h - float(cap_bot)
+        if clipped_buffer and (y0 + ink_bot_rel) > float(th):
+            y0 = float(th) - ink_bot_rel
+        return y0
+
+    # Optical middle: center capital height in box, gently nudging only if Vietnamese accents/descenders clip
+    y0 = (float(th) - cap_block_h) / 2.0 - float(cap_top)
+    pad = 0.0 if clipped_buffer else 1.0
+    if ink_h > float(th) - 2.0 * pad:
+        return (float(th) - ink_h) / 2.0 - float(first_t)
+    if y0 + first_t < pad:
+        y0 = pad - float(first_t)
+    if y0 + ink_bot_rel > float(th) - pad:
+        y0 = float(th) - pad - ink_bot_rel
+    return y0
+
+
+def _harmonize_sibling_groups(
+    fitted: list[dict[str, Any]],
+    fonts: FontRegistry,
+) -> None:
+    """Pass 2: Lock uniform `(family, size)` across sibling items of the same visual class on the page.
+
+    Prevents erratic font-size and normal/condensed oscillation across bullet lists, repeated table
+    columns (e.g. Acting type / Push side), and sibling pill headings without per-document rules.
+    """
+    n = len(fitted)
+    if n < 2:
+        return
+
+    parent = list(range(n))
+
+    def _find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(n):
+        a = fitted[i]
+        if a["overflowed"] or a["explicit_size"]:
+            continue
+        ax1, ay1, ax2, ay2 = a["box"]
+        abw, abh = max(1, ax2 - ax1), max(1, ay2 - ay1)
+        for j in range(i + 1, n):
+            b = fitted[j]
+            if b["overflowed"] or b["explicit_size"]:
+                continue
+            if (
+                a["bold"] != b["bold"]
+                or a["align"] != b["align"]
+                or a["rotate"] != b["rotate"]
+                or a["in_cell"] != b["in_cell"]
+            ):
+                continue
+            if not a["in_cell"] and abs(a["max_sz"] - b["max_sz"]) > 3:
+                continue
+            if a["in_cell"] and abs(a["chosen_sz"] - b["chosen_sz"]) > 5:
+                continue
+            bx1, by1, bx2, by2 = b["box"]
+            bbw, bbh = max(1, bx2 - bx1), max(1, by2 - by1)
+
+            same_group = False
+            if a["in_cell"]:
+                # Repeated table cells of matching column width & row height
+                if abs(abw - bbw) <= max(16, int(0.18 * max(abw, bbw))) and abs(abh - bbh) <= max(10, int(0.28 * max(abh, bbh))):
+                    same_group = True
+            elif a["align"] == "left" and (a["is_multiline"] or b["is_multiline"]):
+                # Same-column prose / numbered list bullets
+                if abs(ax1 - bx1) <= 40 and abs(abw - bbw) <= max(180, int(0.35 * max(abw, bbw))):
+                    same_group = True
+            elif a["bold"] and a["align"] == "center" and not a["is_multiline"] and not b["is_multiline"]:
+                # Sibling centered bold pill/callout headings of similar height
+                if abs(abh - bbh) <= 12:
+                    same_group = True
+            if same_group:
+                _union(i, j)
+
+    clusters: dict[int, list[dict[str, Any]]] = {}
+    for i, item in enumerate(fitted):
+        if item["overflowed"] or item["explicit_size"]:
+            continue
+        clusters.setdefault(_find(i), []).append(item)
+
+    for grp in clusters.values():
+        if len(grp) < 2:
+            continue
+        sizes = [g["chosen_sz"] for g in grp]
+        fams = {g["fam"] for g in grp}
+        if len(set(sizes)) == 1 and len(fams) == 1:
+            continue
+        spread = max(sizes) - min(sizes)
+        if spread > 5:
+            continue
+
+        # Prefer uniform normal if every item fits within 1px of target_sz; else uniform condensed if mixed
+        target_sz = min(sizes)
+        cond_votes = sum(1 for g in grp if g["fam"] == "condensed")
+        target_fam = "condensed" if cond_votes >= max(1, len(grp) // 3) else "normal"
+
+        # Verify every member fits cleanly with `(target_fam, target_sz)` without overflow
+        trial: list[tuple[str, int, list[str], bool, float]] = []
+        ok = True
+        for g in grp:
+            res = _layout_fit(
+                g["text"],
+                fonts,
+                g["bold"],
+                g["tw"],
+                g["th"],
+                max_size=target_sz,
+                min_size=g["min_sz"],
+                hard_floor=g["hard_floor"],
+                multiline=g["is_multiline"],
+                orig_pitch=g["orig_pitch"],
+                in_cell=g["in_cell"],
+                force_family=target_fam,
+            )
+            if res[3] or res[1] < target_sz - 1:
+                ok = False
+                break
+            trial.append(res)
+
+        if not ok and target_fam == "normal":
+            # Retry with uniform condensed across the entire group
+            target_fam = "condensed"
+            trial = []
+            ok = True
+            for g in grp:
+                res = _layout_fit(
+                    g["text"],
+                    fonts,
+                    g["bold"],
+                    g["tw"],
+                    g["th"],
+                    max_size=target_sz,
+                    min_size=g["min_sz"],
+                    hard_floor=g["hard_floor"],
+                    multiline=g["is_multiline"],
+                    orig_pitch=g["orig_pitch"],
+                    in_cell=g["in_cell"],
+                    force_family="condensed",
+                )
+                if res[3]:
+                    ok = False
+                    break
+                trial.append(res)
+
+        if ok:
+            for g, (fam, sz, lns, ov, ovpx) in zip(grp, trial, strict=True):
+                g["fam"] = fam
+                g["chosen_sz"] = sz
+                g["lines"] = lns
+                g["overflowed"] = ov
+                g["ov_px"] = ovpx
 
 
 def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
@@ -462,6 +827,7 @@ def render_page(
 
     orig_img = Image.open(pages_dir / f"{tag}.png").convert("RGB")
     arr = np.array(orig_img)
+    orig_arr = arr.copy()
     h_img, w_img = arr.shape[:2]
     img_gray = arr.mean(axis=2)
 
@@ -481,6 +847,7 @@ def render_page(
         explicit_box = raw.get("box")
 
         inherited_style: dict[str, Any] = {}
+        orig_pitch: float | None = None
         if span_ids:
             missing = [sid for sid in span_ids if sid not in spans_by_id]
             if missing:
@@ -494,9 +861,13 @@ def render_page(
                 max(s["box"][2] for s in ref_spans),
                 max(s["box"][3] for s in ref_spans),
             )
-            # Inherit representative style from longest span
+            orig_pitch = _estimate_orig_line_pitch(ref_spans)
+            # Inherit representative style from longest span (and median size across spans of multi-span groups)
             rep = max(ref_spans, key=lambda s: len(s.get("text", "")))
             inherited_style = dict(rep.get("style") or {})
+            span_sizes = [int(s["style"]["size_px"]) for s in ref_spans if (s.get("style") or {}).get("size_px")]
+            if len(span_sizes) >= 2:
+                inherited_style["size_px"] = int(round(float(np.median(span_sizes))))
         elif explicit_box and len(explicit_box) == 4:
             base_box = tuple(int(round(v)) for v in explicit_box)  # type: ignore[assignment]
         else:
@@ -520,12 +891,15 @@ def render_page(
             "bg_mode": str(raw.get("bg_mode") or "auto"),
             "align": str(raw.get("align") or "left"),
             "valign": str(raw.get("valign") or "middle"),
+            "explicit_valign": raw.get("valign") is not None,
             "multiline": raw.get("multiline", "auto"),
             "size": raw.get("size") if raw.get("size") is not None else inherited_style.get("size_px"),
+            "explicit_size": raw.get("size") is not None,
             "min_size": int(raw.get("min_size") or 16),
             "explicit_min_size": raw.get("min_size") is not None,
             "rotate": int(raw.get("rotate") if raw.get("rotate") is not None else inherited_style.get("rotate", 0)) % 360,
             "expand": raw.get("expand", "auto"),
+            "orig_pitch": orig_pitch,
         })
 
     # Ignore tiny 1-2 char pure-punctuation OCR artifacts (e.g. stray ')' in table headers) when checking cell barriers
@@ -536,75 +910,122 @@ def render_page(
         and (any(ch.isalnum() for ch in (sp.get("text") or "")) or len((sp.get("text") or "").strip()) >= 3)
     ]
 
-    # Step 2: Expand boxes safely + sample colors on the CLEAN original array BEFORE erasing
-    # (prevents one erased item from polluting ring samples of an adjacent item!)
+    # Step 2: Resolve final boxes (closed & open-side table cells, or RGB barrier-safe expansion)
+    # and sample background colors strictly inside cell walls on the pristine original array.
     prepared_draw: list[dict[str, Any]] = []
     all_base_boxes = [it["base_box"] for it in resolved_items]
     for idx, it in enumerate(resolved_items):
         base_box = it["base_box"]
         fg_override = _parse_hex_color(it["color_str"])
-        det_mode, bg_rgb, bot_rgb, fg_rgb = _sample_ring_and_mode(arr, base_box, fg_override)
+        other_boxes = untouched_boxes + [b for j, b in enumerate(all_base_boxes) if j != idx]
+
+        cell = detect_table_cells_around(base_box, h_lines, v_lines)
+        c_left, c_right, c_top, c_bot = cell["left"], cell["right"], cell["top"], cell["bottom"]
+        # Open-side table cell inference (tables without outer left/right vertical borders)
+        if c_top is not None and c_bot is not None and (c_left is None) != (c_right is None):
+            t_seg, b_seg = cell.get("top_seg"), cell.get("bottom_seg")
+            if t_seg is not None and b_seg is not None:
+                if c_left is None:
+                    inferred_l = max(float(t_seg[0]), float(b_seg[0]))
+                    if inferred_l <= base_box[0] + 4:
+                        c_left = inferred_l
+                elif c_right is None:
+                    inferred_r = min(float(t_seg[2]), float(b_seg[2]))
+                    if inferred_r >= base_box[2] - 4:
+                        c_right = inferred_r
+
+        # Build clip bounds strictly inside any enclosing vector cell rules so ring sampling never hits grid lines
+        clip_x1 = int(round(c_left)) + 2 if c_left is not None else 0
+        clip_y1 = int(round(c_top)) + 2 if c_top is not None else 0
+        clip_x2 = int(round(c_right)) - 2 if c_right is not None else w_img
+        clip_y2 = int(round(c_bot)) - 2 if c_bot is not None else h_img
+        clip_bounds: tuple[int, int, int, int] | None = (
+            (clip_x1, clip_y1, clip_x2, clip_y2) if (clip_x2 > clip_x1 + 4 and clip_y2 > clip_y1 + 4) else None
+        )
+
+        snapped_cell: tuple[int, int, int, int] | None = None
+        if it["expand"] is not False and all(v is not None for v in (c_left, c_right, c_top, c_bot)):
+            cx1 = int(round(c_left)) + 2
+            cy1 = int(round(c_top)) + 2
+            cx2 = int(round(c_right)) - 2
+            cy2 = int(round(c_bot)) - 2
+            cell_w, cell_h = cx2 - cx1, cy2 - cy1
+            base_w, base_h = max(1, base_box[2] - base_box[0]), max(1, base_box[3] - base_box[1])
+            if 20 <= cell_w <= max(460, int(base_w * 2.6)) and 14 <= cell_h <= max(140, int(base_h * 3.0)):
+                has_diag = cell_has_diagonal_divider((cx1, cy1, cx2, cy2), diag_lines)
+                has_foreign = any(
+                    min(cx2, ox2) - max(cx1, ox1) > 4 and min(cy2, oy2) - max(cy1, oy1) > 4
+                    for ox1, oy1, ox2, oy2 in other_boxes
+                )
+                if not has_diag and not has_foreign and cx2 > cx1 + 8 and cy2 > cy1 + 8:
+                    snapped_cell = (cx1, cy1, cx2, cy2)
+
+        sample_clip = snapped_cell if snapped_cell is not None else clip_bounds
+        sample_box = base_box
+        if sample_clip is not None:
+            sx1 = max(sample_clip[0], min(sample_clip[2] - 1, base_box[0]))
+            sy1 = max(sample_clip[1], min(sample_clip[3] - 1, base_box[1]))
+            sx2 = max(sx1 + 1, min(sample_clip[2], base_box[2]))
+            sy2 = max(sy1 + 1, min(sample_clip[3], base_box[3]))
+            sample_box = (sx1, sy1, sx2, sy2)
+
+        det_mode, bg_rgb, bot_rgb, fg_rgb = _sample_ring_and_mode(
+            orig_arr, sample_box, fg_override, clip_bounds=sample_clip
+        )
         bg_lum = sum(bg_rgb) / 3.0
 
-        other_boxes = untouched_boxes + [b for j, b in enumerate(all_base_boxes) if j != idx]
         if it["expand"] is False:
             final_box = base_box
+        elif snapped_cell is not None:
+            final_box = snapped_cell
         else:
-            # 1. If the item sits alone inside a closed vector table cell, snap cleanly to the inner cell rect
-            #    (gives exact symmetric padding, prevents border hits, and clears stray edge OCR misses like ')').
-            cell = detect_table_cells_around(base_box, h_lines, v_lines)
-            snapped_cell: tuple[int, int, int, int] | None = None
-            if all(cell[k] is not None for k in ("left", "right", "top", "bottom")):
-                cx1 = int(round(cell["left"])) + 3
-                cy1 = int(round(cell["top"])) + 3
-                cx2 = int(round(cell["right"])) - 3
-                cy2 = int(round(cell["bottom"])) - 3
-                cell_w, cell_h = cx2 - cx1, cy2 - cy1
-                base_w, base_h = max(1, base_box[2] - base_box[0]), max(1, base_box[3] - base_box[1])
-                # Only snap when the cell is reasonably close to the item (not a giant whole-page outer frame)
-                if 20 <= cell_w <= max(460, int(base_w * 2.6)) and 14 <= cell_h <= max(140, int(base_h * 3.0)):
-                    has_diag = cell_has_diagonal_divider((cx1, cy1, cx2, cy2), diag_lines)
-                    has_foreign = any(
-                        min(cx2, ox2) - max(cx1, ox1) > 4 and min(cy2, oy2) - max(cy1, oy1) > 4
-                        for ox1, oy1, ox2, oy2 in other_boxes
-                    )
-                    if not has_diag and not has_foreign and cx2 > cx1 + 8 and cy2 > cy1 + 8:
-                        snapped_cell = (cx1, cy1, cx2, cy2)
-
-            if snapped_cell is not None:
-                final_box = snapped_cell
+            is_vert = it["rotate"] in (90, 270)
+            max_main = 18 if it["align"] != "left" else 24
+            expanded = safe_expand_box(
+                base_box,
+                other_boxes,
+                h_lines,
+                v_lines,
+                (w_img, h_img),
+                img_gray=img_gray,
+                bg_lum=bg_lum,
+                img_rgb=orig_arr,
+                bg_rgb=bg_rgb,
+                max_pad_x=4 if is_vert else max_main,
+                max_pad_y=max_main if is_vert else 6,
+                border_margin=3,
+                neighbor_margin=4,
+            )
+            if is_vert:
+                final_box = expanded
             else:
-                is_vert = it["rotate"] in (90, 270)
-                max_main = 18 if it["align"] != "left" else 24
-                expanded = safe_expand_box(
-                    base_box,
-                    other_boxes,
-                    h_lines,
-                    v_lines,
-                    (w_img, h_img),
-                    img_gray=img_gray,
-                    bg_lum=bg_lum,
-                    max_pad_x=4 if is_vert else max_main,
-                    max_pad_y=max_main if is_vert else 6,
-                    border_margin=3,
-                    neighbor_margin=4,
-                )
-                if is_vert:
-                    final_box = expanded
+                # Guarantee >=1px clearance around non-barrier OCR ink edges (clears anti-aliased edge slivers)
+                ex1, ey1, ex2, ey2 = expanded
+                if ey2 == base_box[3] and (c_bot is None or base_box[3] + 2 < c_bot):
+                    ey2 = min(h_img, ey2 + 1)
+                if ey1 == base_box[1] and (c_top is None or base_box[1] - 2 > c_top):
+                    ey1 = max(0, ey1 - 1)
+                if ex1 == base_box[0] and (c_left is None or base_box[0] - 2 > c_left):
+                    ex1 = max(0, ex1 - 1)
+                if ex2 == base_box[2] and (c_right is None or base_box[2] + 2 < c_right):
+                    ex2 = min(w_img, ex2 + 1)
+                if it["align"] == "left":
+                    final_box = (max(ex1, base_box[0] - 2), ey1, ex2, ey2)
+                elif it["align"] == "right":
+                    final_box = (ex1, ey1, min(ex2, base_box[2] + 2), ey2)
                 else:
-                    # Keep left/right paragraph margin anchored while trusting barrier-safe vertical bounds
-                    ey1, ey2 = expanded[1], expanded[3]
-                    if it["align"] == "left":
-                        final_box = (max(expanded[0], base_box[0] - 2), ey1, expanded[2], ey2)
-                    elif it["align"] == "right":
-                        final_box = (expanded[0], ey1, min(expanded[2], base_box[2] + 2), ey2)
-                    else:
-                        final_box = (expanded[0], ey1, expanded[2], ey2)
+                    final_box = (ex1, ey1, ex2, ey2)
 
         eff_mode = det_mode if it["bg_mode"] == "auto" else it["bg_mode"]
+        # Re-sample gradient endpoints on final_box when a horizontal/vertical banner expanded wider than base_box
+        if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
+            _, bg_rgb, bot_rgb, _ = _sample_ring_and_mode(orig_arr, final_box, fg_rgb, clip_bounds=sample_clip)
+
         prepared_draw.append({
             **it,
             "box": final_box,
+            "in_cell": snapped_cell is not None,
+            "clip_bounds": sample_clip,
             "eff_mode": eff_mode,
             "bg_rgb": bg_rgb,
             "bot_rgb": bot_rgb,
@@ -623,33 +1044,45 @@ def render_page(
 
     # Step 3: Erase all original text boxes on working pixel array
     for it in prepared_draw:
-        _erase_box(arr, it["box"], it["eff_mode"], it["bg_rgb"], it["bot_rgb"], it["fg_rgb"])
+        _erase_box(
+            arr,
+            it["box"],
+            it["eff_mode"],
+            it["bg_rgb"],
+            it["bot_rgb"],
+            it["fg_rgb"],
+            orig_arr=orig_arr,
+            clip_bounds=it["clip_bounds"],
+        )
 
-    # Step 4: Draw Vietnamese typography cleanly on Pillow canvas
-    canvas = Image.fromarray(arr)
-    draw = ImageDraw.Draw(canvas)
-    layout_records: list[dict[str, Any]] = []
-
+    # Step 4a (Pass 1): Fit typography per item using real FreeType ink bounds & NotoSans metrics
+    fitted_items: list[dict[str, Any]] = []
     for it in prepared_draw:
         x1, y1, x2, y2 = it["box"]
         bw, bh = max(1, x2 - x1), max(1, y2 - y1)
         rot = it["rotate"]
-        # Target text drawing area dimensions before rotation
         tw, th = (bh, bw) if rot in (90, 270) else (bw, bh)
 
-        # Infer multiline: single-line short badges stay 1 line unless text has \n or box is tall enough for >=2 lines
         if it["multiline"] == "auto":
-            is_multiline = ("\n" in it["text"]) or (th >= 42 and (len(it["span_ids"]) > 1 or th > 1.7 * (it["size"] or 22)))
+            is_multiline = ("\n" in it["text"]) or (
+                th >= 42 and (len(it["span_ids"]) > 1 or th > 1.7 * (it["size"] or 22))
+            )
         else:
             is_multiline = bool(it["multiline"])
 
-        # Estimate comfortable max font size from original span size (capped sensibly for multi-line boxes)
+        # Auto top-align multi-line left-aligned prose outside table cells so first line matches original Y
+        eff_valign = it["valign"]
+        if not it["explicit_valign"] and not it["in_cell"] and it["align"] == "left" and is_multiline and rot == 0:
+            eff_valign = "top"
+
         if it["size"] is not None:
             max_sz = int(it["size"])
         else:
-            max_sz = max(14, int(round(th * (0.42 if is_multiline else 0.85))))
+            max_sz = max(14, int(round(th * (0.45 if is_multiline else 0.92))))
         if not is_multiline:
-            max_sz = min(max_sz, max(12, int(round(th * (0.82 if rot in (90, 270) else 0.92)))))
+            # Single-line ink height in NotoSans is ~0.72..0.96*em (cap-height..descender), so cap sensibly
+            cap_mult = 0.88 if rot in (90, 270) else 1.24
+            max_sz = min(max_sz, max(12, int(round(th * cap_mult))))
 
         min_sz = it["min_size"] if it.get("explicit_min_size") else min(it["min_size"], max_sz)
         hard_floor = 11
@@ -664,39 +1097,81 @@ def render_page(
             min_size=min_sz,
             hard_floor=hard_floor,
             multiline=is_multiline,
+            orig_pitch=it["orig_pitch"],
+            in_cell=it["in_cell"],
         )
 
-        # For rotated text painted into a clipped off-screen buffer, ensure stacked Vietnamese
-        # diacritics and descenders fit vertically inside `th` without clipping.
-        rot_draw_y_override: float | None = None
+        # For rotated text painted into a clipped off-screen buffer, guarantee 0 clipping of Vietnamese diacritics
         if rot != 0 and len(lines) == 1 and lines[0]:
             while chosen_sz > hard_floor:
-                bb = fonts.get(fam, it["bold"], chosen_sz).getbbox(lines[0])
-                if (bb[3] - bb[1]) <= th:
+                t_b, b_b = fonts.line_ink_vbounds(lines[0], fam, it["bold"], chosen_sz)
+                if (b_b - t_b) <= th:
                     break
                 chosen_sz -= 1
-            bb = fonts.get(fam, it["bold"], chosen_sz).getbbox(lines[0])
-            rot_draw_y_override = (th - (bb[3] - bb[1])) / 2.0 - bb[1]
 
-        if overflowed:
+        fitted_items.append({
+            **it,
+            "tw": tw,
+            "th": th,
+            "is_multiline": is_multiline,
+            "eff_valign": eff_valign,
+            "max_sz": max_sz,
+            "min_sz": min_sz,
+            "hard_floor": hard_floor,
+            "fam": fam,
+            "chosen_sz": chosen_sz,
+            "lines": lines,
+            "overflowed": overflowed,
+            "ov_px": ov_px,
+        })
+
+    # Step 4b (Pass 2): Harmonize font size & family across sibling visual groups (lists, table columns, pills)
+    _harmonize_sibling_groups(fitted_items, fonts)
+
+    # Step 4c: Draw Vietnamese typography cleanly on Pillow canvas using optical NotoSans positioning
+    canvas = Image.fromarray(arr)
+    draw = ImageDraw.Draw(canvas)
+    layout_records: list[dict[str, Any]] = []
+
+    for it in fitted_items:
+        x1, y1, x2, y2 = it["box"]
+        bw, bh = max(1, x2 - x1), max(1, y2 - y1)
+        rot = it["rotate"]
+        tw, th = it["tw"], it["th"]
+        fam, chosen_sz, lines = it["fam"], it["chosen_sz"], it["lines"]
+
+        if it["overflowed"]:
             warnings.append(
-                f"WARNING: page {page_no} item {it['id']} (OVERFLOW): exceeds box by {ov_px:.0f}px "
-                f"at floor {hard_floor}px — shorten text: {it['text']!r}"
+                f"WARNING: page {page_no} item {it['id']} (OVERFLOW): exceeds box by {it['ov_px']:.0f}px "
+                f"at floor {it['hard_floor']}px — shorten text: {it['text']!r}"
             )
-        elif chosen_sz < min_sz:
+        elif chosen_sz < it["min_sz"]:
             warnings.append(
-                f"WARNING: page {page_no} item {it['id']} (TINY_FONT): shrunk to {chosen_sz}px (< {min_sz}px, "
+                f"WARNING: page {page_no} item {it['id']} (TINY_FONT): shrunk to {chosen_sz}px (< {it['min_sz']}px, "
                 f"fam={fam}) — consider shortening: {it['text']!r}"
             )
 
-        line_h = chosen_sz * 1.18
-        tot_h = (len(lines) - 1) * line_h + chosen_sz * 1.05
-        if it["valign"] == "top":
-            start_y = 0.0
-        elif it["valign"] == "bottom":
-            start_y = max(0.0, th - tot_h)
-        else:
-            start_y = max(0.0, (th - tot_h) / 2.0)
+        line_h = _calc_line_h(chosen_sz, it["orig_pitch"], it["in_cell"])
+        # For top-aligned prose, anchor the first line to original `base_box[1]` (not upward-expanded `y1`)
+        # so translated bullets stay baseline-aligned with untouched numbering ('2.', '3.', '7.'...) on the left.
+        draw_y_origin = float(y1)
+        draw_th = th
+        if rot == 0 and it["eff_valign"] == "top" and not it["in_cell"]:
+            anchor_y = max(y1, it["base_box"][1])
+            if y2 - anchor_y >= 10:
+                draw_y_origin = float(anchor_y)
+                draw_th = y2 - anchor_y
+        start_y = _optical_start_y(
+            lines,
+            fonts,
+            fam,
+            it["bold"],
+            chosen_sz,
+            line_h,
+            draw_th,
+            it["eff_valign"],
+            clipped_buffer=(rot != 0),
+        )
 
         if rot == 0:
             for li, ln in enumerate(lines):
@@ -707,7 +1182,7 @@ def render_page(
                     lx = x1 + max(0.0, bw - lw)
                 else:
                     lx = float(x1)
-                fonts.draw_line(draw, (lx, y1 + start_y + li * line_h), ln, fam, it["bold"], chosen_sz, it["fg_rgb"])
+                fonts.draw_line(draw, (lx, draw_y_origin + start_y + li * line_h), ln, fam, it["bold"], chosen_sz, it["fg_rgb"])
         else:
             tmp = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
             tdraw = ImageDraw.Draw(tmp)
@@ -720,8 +1195,7 @@ def render_page(
                     lx = max(0.0, tw - lw)
                 else:
                     lx = 0.0
-                draw_y = rot_draw_y_override if (rot_draw_y_override is not None and len(lines) == 1) else (start_y + li * line_h)
-                fonts.draw_line(tdraw, (lx, draw_y), ln, fam, it["bold"], chosen_sz, rgba)
+                fonts.draw_line(tdraw, (lx, start_y + li * line_h), ln, fam, it["bold"], chosen_sz, rgba)
             rot_img = tmp.rotate(rot, expand=True)
             canvas.paste(rot_img, (x1, y1), rot_img)
 

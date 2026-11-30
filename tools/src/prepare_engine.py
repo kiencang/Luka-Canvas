@@ -98,8 +98,12 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
     return spans
 
 
-def _estimate_ocr_style(img_rgb: np.ndarray, box: list[int]) -> dict[str, Any]:
-    """Infer approximate foreground color, size, and boldness of an OCR span from page pixels."""
+def _estimate_ocr_style(img_rgb: np.ndarray, box: list[int], text: str = "") -> dict[str, Any]:
+    """Infer approximate foreground color, TrueType em-size, and boldness of an OCR span from page pixels.
+
+    Uses FreeType/NotoSans/Arial glyph-class height ratios (`cap+desc ~0.95`, `cap-only ~0.74`,
+    `x-height ~0.56`) so spans with and without descenders (`g, j, p, q, y`) map to consistent em-sizes.
+    """
     h_img, w_img = img_rgb.shape[:2]
     x1 = max(0, min(w_img - 1, box[0]))
     y1 = max(0, min(h_img - 1, box[1]))
@@ -147,9 +151,24 @@ def _estimate_ocr_style(img_rgb: np.ndarray, box: list[int]) -> dict[str, Any]:
     else:
         color_hex = "#111111" if bg_lum >= 128.0 else "#FFFFFF"
 
+    t = text.strip()
+    if t:
+        has_asc = any(ch.isupper() or ch.isdigit() or ch in "bdfhklt()[]" for ch in t)
+        has_desc = any(ch in "gjpqy" for ch in t)
+        if has_asc and has_desc:
+            em_px = bh / 0.95
+        elif has_asc:
+            em_px = bh / 0.74
+        elif has_desc:
+            em_px = bh / 0.76
+        else:
+            em_px = bh / 0.56
+    else:
+        em_px = bh * 0.96
+
     return {
         "bold": ink_ratio >= 0.36,
-        "size_px": max(12, int(round(bh * 0.92))),
+        "size_px": max(12, int(round(em_px))),
         "color": color_hex,
         "rotate": 0,
     }
@@ -483,7 +502,7 @@ def prepare_pdf(
                 img_rgb = np.array(im_p.convert("RGB"))
             for s in ocr_spans:
                 s["source"] = "ocr"
-                s["style"] = _estimate_ocr_style(img_rgb, s["box"])
+                s["style"] = _estimate_ocr_style(img_rgb, s["box"], s.get("text", ""))
                 spans.append(s)
             if st["native_spans"] and not force_ocr:
                 for ns in st["native_spans"]:

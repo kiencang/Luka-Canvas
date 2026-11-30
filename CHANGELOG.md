@@ -4,6 +4,18 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+### Improved (5 nguyên lý tổng quát về nền, quang học NotoSans & đồng bộ kiểu chữ)
+- `render_engine.py`:
+  - **Tái tạo nền tổng quát (`gradient_h` + chống gradient giả trên viền bảng):** hỗ trợ đầy đủ chuyển sắc ngang (kèm nội suy theo cột từ dải sạch trên/dưới cho banner nhiều điểm dừng), giới hạn vòng lấy mẫu nằm trong vách ô bảng `clip_bounds`, đồng thuận đa cạnh loại cạnh ngoại lai và kiểm tra tương quan chéo để không bao giờ tô xám loang trong ô bảng trắng.
+  - **Định vị quang học chuẩn `NotoSans` (`cap_metrics` / `line_ink_vbounds`):** bù chính xác khoảng rỗng đầu dòng `cap_top = 35%` của `NotoSans` cho cả căn giữa hộp (`valign="middle"`, hết hẳn hiện tượng chữ tụt đáy hộp) lẫn căn đỉnh (`valign="top"`, tự động kích hoạt cho văn xuôi nhiều dòng căn trái và neo về đúng dòng đầu `base_box[1]` để thẳng hàng số thứ tự gốc, kế thừa bước dòng gốc từ `span_ids`).
+  - **Hiệu chuẩn `_layout_fit` theo chiều cao mực FreeType thực & chuyển `NotoSans-Condensed` sớm:** loại bỏ trần ép nhỏ dòng đơn, giữ trọn chiều cao chữ hoa tương đương bản gốc.
+  - **Pass 2 Đồng bộ kiểu chữ toàn trang (`_harmonize_sibling_groups`):** tự động khóa chung 1 cỡ chữ và 1 họ font (`normal`/`condensed`) cho các mục cùng cấp thiết kế (danh sách gạch đầu dòng, cột bảng lặp lại, hộp nhãn pill).
+  - **Khớp ô bảng chính xác hơn:** lề trong ô `+2/-2` (xóa sạch chữ sát vách như nét `P` mà giữ nguyên viền) và nới 1px viền khử răng cưa ngoài rào chắn.
+- `prepare_engine.py`: ước lượng `size_px` cho trang OCR theo lớp ký tự TrueType (`cap+desc: /0,95`, `cap-only: /0,74`, `x-height: /0,56`) để các dòng có và không có nét đuôi (`g, j, p, q, y`) cho cùng cỡ chữ đồng nhất.
+- `layout_barriers.py`: đổi `_pixel_barrier_limit` sang khoảng cách màu **RGB** (dừng chuẩn tại viền hộp xám nhạt trên nền màu); mở rộng `detect_table_cells_around` hỗ trợ ô bảng hở mép ngoài (không kẻ viền dọc 2 biên) và chặn vách dọc nhảy sang bảng kế bên qua khe hở.
+- `tests/test_render_engine.py`: bổ sung 6 bài kiểm thử hồi quy khóa chặt cả 5 nguyên lý (`38/38` Python `unittest` PASS).
+
 ## [0.2.0] - 2026-11-30
 ### Added & Improved
 - **Toàn cảnh tài liệu & Nhất quán thuật ngữ (`work\document_overview.txt` + `work\glossary.md`):**
