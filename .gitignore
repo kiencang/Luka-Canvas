@@ -9,8 +9,7 @@ input/*
 tools/pdf_translator/
 tools/bin/
 
-# Local PoC / sample / private commercial benchmark files (never upload to GitHub)
-dev/poc_inspect/
+# Local private / commercial dev files (never upload to GitHub)
 no-upload-dev/
 *.pdf
 
