@@ -9,8 +9,9 @@ input/*
 tools/pdf_translator/
 tools/bin/
 
-# Local PoC / sample files
+# Local PoC / sample / private commercial benchmark files (never upload to GitHub)
 dev/poc_inspect/
+no-upload-dev/
 *.pdf
 
 # Python / linter / OS caches

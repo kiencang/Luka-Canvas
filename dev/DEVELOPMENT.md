@@ -25,5 +25,5 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 ## Quy ước
 - **Xuống dòng & mã hóa:** LF và UTF-8 (`.gitattributes`, `.editorconfig`); riêng `.cmd`/`.bat` dùng CRLF.
-- **Không commit:** `work\`, `output\`, `tools\pdf_translator\`, `tools\bin\`, tệp PDF mẫu.
+- **Không commit:** `work\`, `output\`, `tools\pdf_translator\`, `tools\bin\`, `no-upload-dev\`, tệp PDF mẫu.
 - **Phát hành:** cập nhật `CHANGELOG.md` từ `[Unreleased]` sang `[X.Y.Z]`, commit rồi đẩy tag `vX.Y.Z` để `.github/workflows/release.yml` tự tải Tesseract, build `pdf_translator.exe`, chạy toàn bộ test, kiểm tra gói ZIP < 180 MB và tạo GitHub Release kèm `SHA256SUMS.txt`.
