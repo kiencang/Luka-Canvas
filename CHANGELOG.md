@@ -2,7 +2,7 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-01
 ### Added
 - **Giấy phép rõ ràng:** mã nguồn gốc phát hành theo MIT (`LICENSE`).
   - `THIRD_PARTY_LICENSES.md` viết lại đầy đủ cho cả ba nhóm thành phần đóng gói:
