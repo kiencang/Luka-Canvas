@@ -789,6 +789,36 @@ def _harmonize_sibling_groups(
                 g["ov_px"] = ovpx
 
 
+def _inherit_group_style(ref_spans: list[dict[str, Any]]) -> dict[str, Any]:
+    """Representative style of the spans one translation item replaces, weighted by character count.
+
+    Bold and color follow the character majority and size the character-weighted median, so a single
+    short mis-measured fragment cannot restyle a whole sentence.
+    """
+    styled = [(s.get("style") or {}, max(1, len((s.get("text") or "").strip()))) for s in ref_spans]
+    if not styled:
+        return {}
+    rep = max(styled, key=lambda sw: sw[1])[0]
+    out = dict(rep)
+    total = sum(w for _, w in styled)
+    out["bold"] = sum(w for st, w in styled if st.get("bold")) * 2 > total
+    color_w: dict[str, int] = {}
+    for st, w in styled:
+        if st.get("color"):
+            color_w[str(st["color"])] = color_w.get(str(st["color"]), 0) + w
+    if color_w:
+        out["color"] = max(color_w.items(), key=lambda kv: kv[1])[0]
+    sized = sorted((int(st["size_px"]), w) for st, w in styled if st.get("size_px"))
+    if sized:
+        half, acc = 0.5 * sum(w for _, w in sized), 0
+        for sz, w in sized:
+            acc += w
+            if acc >= half:
+                out["size_px"] = sz
+                break
+    return out
+
+
 def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
     ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
@@ -819,6 +849,12 @@ def render_page(
     spans_data = json.loads((pages_dir / f"{tag}_spans.json").read_text(encoding="utf-8-sig"))
     barriers_data = json.loads((pages_dir / f"{tag}_barriers.json").read_text(encoding="utf-8-sig"))
     trans_data = json.loads(trans_path.read_text(encoding="utf-8-sig"))
+
+    # Stamp the rendered layout with the source PDF fingerprint so build-pdf never mixes documents
+    source_sha256: str | None = None
+    manifest_path = work_dir / "manifest.json"
+    if manifest_path.is_file():
+        source_sha256 = json.loads(manifest_path.read_text(encoding="utf-8-sig")).get("source_sha256")
 
     spans_by_id = {sp["id"]: sp for sp in spans_data.get("spans", [])}
     h_lines = barriers_data.get("h_lines", [])
@@ -862,12 +898,7 @@ def render_page(
                 max(s["box"][3] for s in ref_spans),
             )
             orig_pitch = _estimate_orig_line_pitch(ref_spans)
-            # Inherit representative style from longest span (and median size across spans of multi-span groups)
-            rep = max(ref_spans, key=lambda s: len(s.get("text", "")))
-            inherited_style = dict(rep.get("style") or {})
-            span_sizes = [int(s["style"]["size_px"]) for s in ref_spans if (s.get("style") or {}).get("size_px")]
-            if len(span_sizes) >= 2:
-                inherited_style["size_px"] = int(round(float(np.median(span_sizes))))
+            inherited_style = _inherit_group_style(ref_spans)
         elif explicit_box and len(explicit_box) == 4:
             base_box = tuple(int(round(v)) for v in explicit_box)  # type: ignore[assignment]
         else:
@@ -1234,6 +1265,7 @@ def render_page(
         json.dumps(
             {
                 "page": page_no,
+                "source_sha256": source_sha256,
                 "width_px": w_img,
                 "height_px": h_img,
                 "translated": layout_records,

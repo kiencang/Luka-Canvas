@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -133,6 +134,7 @@ def build_pdf(
 
     pages_by_no = {int(p["page"]): p for p in manifest.get("pages", [])}
     total_pages = int(manifest["total_pages"])
+    source_sha256 = manifest.get("source_sha256")
 
     with pymupdf.open(src_pdf) as src_doc, pymupdf.open() as out_doc:
         for pno in range(1, total_pages + 1):
@@ -140,15 +142,26 @@ def build_pdf(
             rend_png = rendered_dir / f"{tag}.png"
             layout_json = rendered_dir / f"{tag}_layout.json"
 
-            if rend_png.is_file() and pno in pages_by_no:
+            layout: dict[str, Any] | None = None
+            use_rendered = rend_png.is_file() and pno in pages_by_no
+            if use_rendered and layout_json.is_file():
+                layout = json.loads(layout_json.read_text(encoding="utf-8-sig"))
+            if use_rendered and source_sha256 and (layout is None or layout.get("source_sha256") != source_sha256):
+                # Rendered bitmap belongs to another document (stale work\): keep the original page instead
+                print(
+                    f"WARNING: page {pno} rendered image does not match the source PDF; kept original page",
+                    file=sys.stderr,
+                )
+                use_rendered = False
+
+            if use_rendered:
                 pinfo = pages_by_no[pno]
                 w_pt = float(pinfo["width_pt"])
                 h_pt = float(pinfo["height_pt"])
                 new_page = out_doc.new_page(width=w_pt, height=h_pt)
                 img_bytes = _encode_page_image(rend_png, jpeg_quality=jpeg_quality)
                 new_page.insert_image(new_page.rect, stream=img_bytes)
-                if searchable and layout_json.is_file() and noto_font.is_file():
-                    layout = json.loads(layout_json.read_text(encoding="utf-8-sig"))
+                if searchable and layout is not None and noto_font.is_file():
                     searchable_items += _insert_invisible_text_layer(new_page, layout, noto_font)
                 rendered_count += 1
             else:

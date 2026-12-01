@@ -399,15 +399,20 @@ class TestRenderEngine(unittest.TestCase):
             # Stray ')' at x=284..294 must be wiped completely white
             self.assertGreater(float(out_arr[50:66, 282:295].mean()), 245.0)
 
-    def test_sibling_cohesion_and_ocr_glyph_class_size_normalization(self) -> None:
-        from prepare_engine import _estimate_ocr_style
+    def test_group_style_follows_character_majority(self) -> None:
+        from render_engine import _inherit_group_style
 
-        # Glyph-class size estimation: cap-only (h=19) and cap+descender (h=24) map to same ~25-26px em-size
-        img = np.full((100, 300, 3), 255, dtype=np.uint8)
-        st_cap = _estimate_ocr_style(img, [20, 20, 260, 39], "In accordance with JIS standard")
-        st_desc = _estimate_ocr_style(img, [20, 50, 260, 74], "Two kinds of rod type")
-        self.assertLessEqual(abs(st_cap["size_px"] - st_desc["size_px"]), 2, (st_cap, st_desc))
+        spans = [
+            {"text": "Make sure the", "style": {"bold": True, "size_px": 38, "color": "#4A4A4A", "rotate": 0}},
+            {"text": "non-rotating accuracy of the fixing plate", "style": {"bold": False, "size_px": 22, "color": "#111111", "rotate": 0}},
+            {"text": "is in range.", "style": {"bold": False, "size_px": 21, "color": "#111111", "rotate": 0}},
+        ]
+        st = _inherit_group_style(spans)
+        self.assertFalse(st["bold"])
+        self.assertEqual(st["size_px"], 22)
+        self.assertEqual(st["color"], "#111111")
 
+    def test_sibling_cohesion_locks_uniform_size(self) -> None:
         # Sibling cohesion locks uniform size_px & font_family across a multi-bullet list
         with tempfile.TemporaryDirectory(prefix="luka_cohesion_") as td:
             work = Path(td) / "work"

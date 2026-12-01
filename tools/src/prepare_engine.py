@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -15,7 +16,45 @@ from PIL import Image
 
 from layout_barriers import extract_vector_barriers
 from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
-from path_guards import assert_local_no_unc_path, resolve_safe_out_directory
+from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_ratio
+from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe_out_directory
+
+# Per-document artifacts inside work\ that must never leak from one source PDF into another
+_DOC_ARTIFACT_SUBDIRS = ("pages", "previews", "translations", "rendered", "rendered_previews")
+_DOC_ARTIFACT_FILES = ("manifest.json", "document_overview.txt", "glossary.md")
+
+
+def file_sha256(path: Path) -> str:
+    """Return the hex SHA-256 of `path`, streamed in 1 MiB chunks."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _purge_stale_document_artifacts(work_dir: Path) -> int:
+    """Delete per-document files left in `work_dir` by a different (or unknown) source PDF.
+
+    Only regular files directly inside the known artifact folders are removed; symlinks/junctions are
+    refused and unknown files or folders are left untouched. Returns the number of files removed.
+    """
+    removed = 0
+    targets: list[Path] = [work_dir / name for name in _DOC_ARTIFACT_FILES]
+    for sub in _DOC_ARTIFACT_SUBDIRS:
+        sub_dir = work_dir / sub
+        if is_reparse_point(sub_dir):
+            raise ValueError(f"Refusing to clean symlink/junction inside -WorkDir: {sub_dir}")
+        if sub_dir.is_dir():
+            with os.scandir(sub_dir) as it:
+                targets.extend(Path(entry.path) for entry in it)
+    for target in targets:
+        if is_reparse_point(target):
+            raise ValueError(f"Refusing to clean symlink/junction inside -WorkDir: {target}")
+        if target.is_file():
+            target.unlink()
+            removed += 1
+    return removed
 
 
 def parse_page_spec(spec: str, total_pages: int) -> list[int]:
@@ -96,82 +135,6 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
                 },
             })
     return spans
-
-
-def _estimate_ocr_style(img_rgb: np.ndarray, box: list[int], text: str = "") -> dict[str, Any]:
-    """Infer approximate foreground color, TrueType em-size, and boldness of an OCR span from page pixels.
-
-    Uses FreeType/NotoSans/Arial glyph-class height ratios (`cap+desc ~0.95`, `cap-only ~0.74`,
-    `x-height ~0.56`) so spans with and without descenders (`g, j, p, q, y`) map to consistent em-sizes.
-    """
-    h_img, w_img = img_rgb.shape[:2]
-    x1 = max(0, min(w_img - 1, box[0]))
-    y1 = max(0, min(h_img - 1, box[1]))
-    x2 = max(x1 + 1, min(w_img, box[2]))
-    y2 = max(y1 + 1, min(h_img, box[3]))
-    bh = max(1, y2 - y1)
-
-    rx1, ry1 = max(0, x1 - 4), max(0, y1 - 4)
-    rx2, ry2 = min(w_img, x2 + 4), min(h_img, y2 + 4)
-    ring_pixels = []
-    if y1 > ry1:
-        ring_pixels.append(img_rgb[ry1:y1, rx1:rx2].reshape(-1, 3))
-    if ry2 > y2:
-        ring_pixels.append(img_rgb[y2:ry2, rx1:rx2].reshape(-1, 3))
-    if x1 > rx1:
-        ring_pixels.append(img_rgb[y1:y2, rx1:x1].reshape(-1, 3))
-    if rx2 > x2:
-        ring_pixels.append(img_rgb[y1:y2, x2:rx2].reshape(-1, 3))
-
-    if ring_pixels:
-        ring = np.concatenate(ring_pixels, axis=0)
-        bg_lum = float(np.median(ring.mean(axis=1)))
-    else:
-        bg_lum = 255.0
-
-    patch = img_rgb[y1:y2, x1:x2].reshape(-1, 3)
-    lum = patch.mean(axis=1)
-    if bg_lum >= 128.0:
-        thresh = float(np.percentile(lum, 15))
-        fg_sel = patch[lum <= thresh]
-        ink_ratio = float(np.mean(lum < bg_lum - 50.0))
-    else:
-        thresh = float(np.percentile(lum, 85))
-        fg_sel = patch[lum >= thresh]
-        ink_ratio = float(np.mean(lum > bg_lum + 50.0))
-
-    if len(fg_sel) > 0:
-        med = np.median(fg_sel, axis=0)
-        r, g, b = (int(round(v)) for v in med)
-        if bg_lum >= 128.0 and max(r, g, b) < 55 and max(r, g, b) - min(r, g, b) < 20:
-            r, g, b = 17, 17, 17
-        elif bg_lum < 128.0 and min(r, g, b) > 215:
-            r, g, b = 255, 255, 255
-        color_hex = f"#{r:02X}{g:02X}{b:02X}"
-    else:
-        color_hex = "#111111" if bg_lum >= 128.0 else "#FFFFFF"
-
-    t = text.strip()
-    if t:
-        has_asc = any(ch.isupper() or ch.isdigit() or ch in "bdfhklt()[]" for ch in t)
-        has_desc = any(ch in "gjpqy" for ch in t)
-        if has_asc and has_desc:
-            em_px = bh / 0.95
-        elif has_asc:
-            em_px = bh / 0.74
-        elif has_desc:
-            em_px = bh / 0.76
-        else:
-            em_px = bh / 0.56
-    else:
-        em_px = bh * 0.96
-
-    return {
-        "bold": ink_ratio >= 0.36,
-        "size_px": max(12, int(round(em_px))),
-        "color": color_hex,
-        "rotate": 0,
-    }
 
 
 def _box_iou(a: list[int], b: list[int]) -> float:
@@ -400,6 +363,28 @@ def prepare_pdf(
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     safe_work = resolve_safe_out_directory(work_dir, param_name="-WorkDir", create=True)
+    source_sha256 = file_sha256(abs_pdf)
+
+    # Reuse work\ only for incremental page ranges of the SAME source PDF (same path and content);
+    # otherwise purge leftovers (translations, rendered pages, glossary) of an earlier/aborted run.
+    manifest_path = safe_work / "manifest.json"
+    existing_by_page: dict[int, dict[str, Any]] = {}
+    same_source = False
+    if manifest_path.is_file():
+        try:
+            old_m = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            if old_m.get("source_pdf") == str(abs_pdf) and old_m.get("source_sha256") == source_sha256:
+                same_source = True
+                for p in old_m.get("pages", []):
+                    existing_by_page[int(p["page"])] = p
+        except (ValueError, KeyError, TypeError, OSError):
+            existing_by_page = {}
+            same_source = False
+    if not same_source:
+        n_purged = _purge_stale_document_artifacts(safe_work)
+        if n_purged:
+            print(f"Cleared {n_purged} stale file(s) from a previous document -> {safe_work}")
+
     pages_dir = safe_work / "pages"
     previews_dir = safe_work / "previews"
     pages_dir.mkdir(parents=True, exist_ok=True)
@@ -490,19 +475,31 @@ def prepare_pdf(
                     retry_timeout = max(ocr_timeout_seconds, 60)
                     ocr_results[st_idx] = _ocr_worker((png_s, str(tess_exe), str(tess_data), 11, retry_timeout, 2))
 
+    # Measure OCR typography on every OCR page first, then decide boldness against one regular-weight
+    # baseline pooled over all prepared pages (single pages may be dominated by bold table headers).
+    ocr_spans_by_idx: dict[int, list[dict[str, Any]]] = {}
+    ocr_meas_by_idx: dict[int, list[dict[str, Any]]] = {}
+    for st_idx, st in enumerate(staged):
+        if not st["need_ocr"]:
+            continue
+        ocr_spans_by_idx[st_idx] = group_words_into_spans(ocr_results[st_idx][0], v_lines=st["v_lines"])
+        with Image.open(st["png_path"]) as im_p:
+            img_rgb = np.array(im_p.convert("RGB"))
+        ocr_meas_by_idx[st_idx] = measure_page_spans(img_rgb, ocr_spans_by_idx[st_idx])
+    regular_ratio = regular_stroke_ratio(list(ocr_meas_by_idx.values()))
+
     manifest_pages: list[dict[str, Any]] = []
     for st_idx, st in enumerate(staged):
         spans: list[dict[str, Any]] = []
         ocr_warning: str | None = None
         if st["need_ocr"]:
-            ocr_words, ocr_warning = ocr_results[st_idx]
-            ocr_spans = group_words_into_spans(ocr_words, v_lines=st["v_lines"])
+            ocr_warning = ocr_results[st_idx][1]
+            ocr_spans = ocr_spans_by_idx[st_idx]
             mode = "ocr" if st["native_word_count"] < 15 else "hybrid"
-            with Image.open(st["png_path"]) as im_p:
-                img_rgb = np.array(im_p.convert("RGB"))
+            apply_page_styles(ocr_spans, ocr_meas_by_idx[st_idx], regular_ratio)
             for s in ocr_spans:
                 s["source"] = "ocr"
-                s["style"] = _estimate_ocr_style(img_rgb, s["box"], s.get("text", ""))
+                s.pop("words", None)
                 spans.append(s)
             if st["native_spans"] and not force_ocr:
                 for ns in st["native_spans"]:
@@ -564,17 +561,7 @@ def prepare_pdf(
             "barriers_json": str(st["barriers_path"]),
         })
 
-    # Merge into existing manifest if preparing incremental page ranges
-    manifest_path = safe_work / "manifest.json"
-    existing_by_page: dict[int, dict[str, Any]] = {}
-    if manifest_path.is_file():
-        try:
-            old_m = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            if old_m.get("source_pdf") == str(abs_pdf):
-                for p in old_m.get("pages", []):
-                    existing_by_page[int(p["page"])] = p
-        except (ValueError, KeyError, OSError):
-            pass
+    # Merge into existing manifest if preparing incremental page ranges of the same source PDF
     for p in manifest_pages:
         existing_by_page[int(p["page"])] = p
 
@@ -583,6 +570,7 @@ def prepare_pdf(
 
     manifest = {
         "source_pdf": str(abs_pdf),
+        "source_sha256": source_sha256,
         "total_pages": total_pages,
         "dpi": dpi,
         "overview_txt": str(overview_path),

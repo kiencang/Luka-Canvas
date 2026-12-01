@@ -3,6 +3,21 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+### Fixed
+- **Không còn trộn trang của tài liệu cũ vào PDF mới khi `work\` sót lại từ lần chạy dở:**
+  - `prepare_engine.py`: ghi dấu vân tay `source_sha256` của PDF nguồn vào `manifest.json`; khi `prepare` một PDF khác (khác đường dẫn hoặc khác nội dung), tự xóa các tệp cũ trong `pages\`, `previews\`, `translations\`, `rendered\`, `rendered_previews\` cùng `manifest.json`, `document_overview.txt`, `glossary.md` (từ chối symlink/junction) và in `Cleared <N> stale file(s) from a previous document -> ...`. Chuẩn bị bổ sung từng cụm trang của cùng PDF vẫn giữ nguyên tiến độ.
+  - `render_engine.py` đóng dấu `source_sha256` vào `page_XXXX_layout.json`; `pdf_builder.py` bỏ qua ảnh render không khớp nguồn (giữ trang gốc, cảnh báo `WARNING: page <p> rendered image does not match the source PDF`).
+  - `tests/test_pdf_builder.py`: 2 bài kiểm thử hồi quy (prepare → render → prepare PDF khác → build; prepare bổ sung cùng PDF và từ chối layout lạ).
+- **Kiểu chữ OCR (cỡ, đậm, màu) nhất quán cho PDF scan:** trước đây mỗi khung chữ được đoán độc lập từ hình chữ nhật OCR, nên thân bài cùng một kiểu bị gán cỡ 20–49px và chữ đậm bật/tắt theo hình dạng từ (`may`, `cause` bị coi là đậm).
+  - `ocr_style.py` (mới):
+    - Đo **theo từng từ**: chiều cao mực thật lấy dải mực chính quanh khung từ. Dải này nhặt lại chấm chữ `i` bị Tesseract cắt, đồng thời loại đường kẻ bảng ngang/dọc và dòng bên cạnh bị dính vào khung.
+    - Xét **chữ đậm bằng độ dày nét** (`2 × diện tích mực / chu vi mực`, chia cho cỡ chữ) so với mức chữ thường chung của các trang được chuẩn bị, thay cho tỷ lệ điểm ảnh tối.
+    - **Gom cỡ chữ theo cấp** trên mỗi trang (cấp nhiều chữ nhất, thường là thân bài, nhận thành viên trước).
+    - **Màu chữ** lấy từ lõi nét, không lẫn viền khử răng cưa.
+  - `ocr_parser.py`: khung chữ mang theo hộp từng từ (chỉ dùng nội bộ, không ghi vào `page_XXXX_spans.json`).
+  - `render_engine.py`: mục dịch gồm nhiều khung chữ lấy đậm/màu theo đa số ký tự và cỡ theo trung vị có trọng số ký tự, thay vì theo khung dài nhất.
+  - Trên catalog 14 trang mẫu: số cỡ chữ khác nhau mỗi trang giảm từ 10–24 xuống 6–10; 64–88% khung chữ thuộc cùng một cỡ thân bài.
+  - `tests/test_ocr_style.py`: 5 bài kiểm thử trên trang tổng hợp.
 
 ## [0.2.1] - 2026-11-30
 ### Improved (5 nguyên lý tổng quát về nền, quang học NotoSans & đồng bộ kiểu chữ)

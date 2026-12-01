@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pymupdf
@@ -18,7 +20,8 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from pdf_builder import build_pdf  # noqa: E402
-from render_engine import find_fonts_dir  # noqa: E402
+from prepare_engine import prepare_pdf  # noqa: E402
+from render_engine import FontRegistry, find_fonts_dir, render_page  # noqa: E402
 
 
 class TestPdfBuilder(unittest.TestCase):
@@ -129,6 +132,77 @@ class TestPdfBuilder(unittest.TestCase):
             # Reserved filename CON.pdf must be sanitized to doc_CON.pdf
             res = build_pdf(work, root / "output" / "CON.pdf", fonts_dir=self.fonts_dir)
             self.assertEqual(Path(res["out_pdf"]).name, "doc_CON.pdf")
+
+    @staticmethod
+    def _make_digital_pdf(path: Path, word: str) -> None:
+        # >= 30 native words per page so prepare stays in digital mode (no Tesseract needed)
+        doc = pymupdf.open()
+        for i in range(1, 3):
+            page = doc.new_page()
+            for k in range(8):
+                page.insert_text((50, 80 + 30 * k), " ".join([f"{word}{i}"] * 6), fontsize=11)
+        doc.save(str(path))
+        doc.close()
+
+    def _prepare_translate_render_page2(self, src_pdf: Path, work: Path) -> None:
+        prepare_pdf(src_pdf, work)
+        spans = json.loads((work / "pages" / "page_0002_spans.json").read_text(encoding="utf-8"))
+        (work / "translations").mkdir(exist_ok=True)
+        (work / "translations" / "page_0002.json").write_text(
+            json.dumps({"page": 2, "items": [{"span_ids": [spans["spans"][0]["id"]], "text": "Bản dịch tài liệu A"}]}),
+            encoding="utf-8",
+        )
+        (work / "glossary.md").write_text("# glossary A\n", encoding="utf-8")
+        render_page(2, work, FontRegistry(self.fonts_dir))
+
+    def test_prepare_of_another_pdf_purges_stale_work_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_pdfb_stale_") as td:
+            root = Path(td)
+            pdf_a, pdf_b = root / "A.pdf", root / "B.pdf"
+            self._make_digital_pdf(pdf_a, "ALPHA")
+            self._make_digital_pdf(pdf_b, "BETA")
+            work = root / "work"
+
+            # Aborted run on A (rendered page 2, never built), then a new run on B reusing work\
+            self._prepare_translate_render_page2(pdf_a, work)
+            with redirect_stdout(io.StringIO()):
+                prepare_pdf(pdf_b, work)
+            self.assertFalse((work / "translations" / "page_0002.json").exists())
+            self.assertFalse((work / "rendered" / "page_0002.png").exists())
+            self.assertFalse((work / "glossary.md").exists())
+
+            with redirect_stdout(io.StringIO()):
+                res = build_pdf(work, root / "out" / "B_visual_vi.pdf", fonts_dir=self.fonts_dir)
+            self.assertEqual(res["rendered_pages"], 0)
+            with pymupdf.open(res["out_pdf"]) as out_doc:
+                p2 = out_doc[1].get_text()
+                self.assertIn("BETA2", p2)
+                self.assertNotIn("ALPHA", p2)
+                self.assertNotIn("tài liệu A", p2)
+
+    def test_incremental_prepare_of_same_pdf_keeps_work_and_build_rejects_foreign_render(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="luka_pdfb_incr_") as td:
+            root = Path(td)
+            pdf_a = root / "A.pdf"
+            self._make_digital_pdf(pdf_a, "ALPHA")
+            work = root / "work"
+
+            self._prepare_translate_render_page2(pdf_a, work)
+            prepare_pdf(pdf_a, work, pages_spec="1")  # re-prepare one page of the SAME document
+            self.assertTrue((work / "translations" / "page_0002.json").exists())
+            self.assertTrue((work / "rendered" / "page_0002.png").exists())
+
+            # A rendered layout stamped with another document's fingerprint must be ignored by build-pdf
+            layout_path = work / "rendered" / "page_0002_layout.json"
+            layout = json.loads(layout_path.read_text(encoding="utf-8"))
+            self.assertTrue(layout["source_sha256"])
+            layout["source_sha256"] = "0" * 64
+            layout_path.write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                res = build_pdf(work, root / "out" / "A_visual_vi.pdf", fonts_dir=self.fonts_dir)
+            self.assertEqual(res["rendered_pages"], 0)
+            self.assertIn("page 2 rendered image does not match", err.getvalue())
 
 
 if __name__ == "__main__":

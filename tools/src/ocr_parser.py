@@ -255,6 +255,7 @@ def group_words_into_spans(
                     cur["h_min"] = min_h
                     cur["text"] = f"{cur['text']} {w['text']}"
                     cur["confs"].append(w["conf"])
+                    cur["words"].append([w["x1"], w["y1"], w["x2"], w["y2"], w["text"]])
                     continue
                 spans.append(_finalize_span(cur))
             cur = {
@@ -266,6 +267,7 @@ def group_words_into_spans(
                 "h_min": w["h"],
                 "text": w["text"],
                 "confs": [w["conf"]],
+                "words": [[w["x1"], w["y1"], w["x2"], w["y2"], w["text"]]],
             }
         if cur is not None:
             spans.append(_finalize_span(cur))
@@ -281,4 +283,6 @@ def _finalize_span(cur: dict[str, Any]) -> dict[str, Any]:
         "text": cur["text"],
         "conf": avg_conf,
         "likely_keep": is_likely_keep(cur["text"]),
+        # Per-word boxes for page-level style estimation (dropped before spans JSON is written)
+        "words": [[int(v) for v in wd[:4]] + [wd[4]] for wd in cur["words"]],
     }
