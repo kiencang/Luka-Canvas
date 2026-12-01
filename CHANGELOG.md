@@ -3,6 +3,15 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+### Added
+- **Giấy phép rõ ràng:** mã nguồn gốc phát hành theo MIT (`LICENSE`).
+  - `THIRD_PARTY_LICENSES.md` viết lại đầy đủ cho cả ba nhóm thành phần đóng gói:
+    - công cụ thực thi: PyMuPDF AGPL-3.0, Python, Pillow, NumPy, OpenSSL, PyInstaller, VC++ Runtime;
+    - bộ Tesseract cùng toàn bộ DLL đi kèm (JBIG-KIT GPL-2.0, libiconv LGPL-2.1, GCC runtime);
+    - phông Noto (OFL-1.1) và DejaVu.
+  - Thư mục `licenses/` chứa toàn văn các giấy phép.
+  - Mục giấy phép trong `README.md`; gói Release đóng kèm `LICENSE` và `licenses/`.
+
 ### Fixed
 - **Không còn trộn trang của tài liệu cũ vào PDF mới khi `work\` sót lại từ lần chạy dở:**
   - `prepare_engine.py`: ghi dấu vân tay `source_sha256` của PDF nguồn vào `manifest.json`; khi `prepare` một PDF khác (khác đường dẫn hoặc khác nội dung), tự xóa các tệp cũ trong `pages\`, `previews\`, `translations\`, `rendered\`, `rendered_previews\` cùng `manifest.json`, `document_overview.txt`, `glossary.md` (từ chối symlink/junction) và in `Cleared <N> stale file(s) from a previous document -> ...`. Chuẩn bị bổ sung từng cụm trang của cùng PDF vẫn giữ nguyên tiến độ.

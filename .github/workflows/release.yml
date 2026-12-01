@@ -56,7 +56,7 @@ jobs:
           [void][System.IO.Directory]::CreateDirectory($stageRoot)
 
           $include = @(
-            'AGENTS.md', 'CLAUDE.md', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_LICENSES.md',
+            'AGENTS.md', 'CLAUDE.md', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_LICENSES.md', 'licenses',
             '.agents', '.claude', 'input', 'output',
             'tools\_path_guards.ps1', 'tools\prepare_pdf.ps1', 'tools\render_pdf.ps1',
             'tools\assets', 'tools\bin\tesseract', 'tools\pdf_translator'

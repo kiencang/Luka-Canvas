@@ -22,3 +22,18 @@ Không yêu cầu người dùng cài thêm Python, Poppler, Tesseract hay cấu
 - [`CLAUDE.md`](./CLAUDE.md) & [`.claude/`](./.claude/) — Lối vào và cấu hình quyền cho Claude Code.
 - [`tools/`](./tools/) — 2 wrapper PowerShell mỏng (`prepare_pdf.ps1`, `render_pdf.ps1`), mã nguồn Python (`tools/src/`), bộ font nhúng (`tools/assets/fonts/`) và script build/tải Tesseract portable.
 - [`dev/DEVELOPMENT.md`](./dev/DEVELOPMENT.md) & [`dev/ARCHITECTURE.md`](./dev/ARCHITECTURE.md) — Hướng dẫn phát triển, build, kiểm thử và thiết kế kiến trúc.
+
+## Giấy phép & Thành phần Bên thứ ba (License & Third-Party Notices)
+
+- **Mã nguồn gốc của `Luka-Canvas`** được cấp phép theo **MIT License**. Xem [`LICENSE`](./LICENSE). Phạm vi gồm:
+  - Agent, Skill, bộ chuyển đổi;
+  - script PowerShell trong [`tools/`](./tools/);
+  - mã nguồn tự viết trong [`tools/src/`](./tools/src/);
+  - bộ kiểm thử [`tests/`](./tests/).
+- **Gói phát hành `luka-canvas-win-x64.zip`** (build tự động qua GitHub Actions) đóng kèm các thành phần bên thứ ba, mỗi thành phần theo giấy phép riêng:
+  - **PyMuPDF / MuPDF** (trong `tools/pdf_translator/`): **AGPL-3.0**. Do đó bản nhị phân kết hợp `pdf_translator.exe` tuân theo AGPL-3.0. Toàn bộ mã nguồn tương ứng được công khai tại [`tools/src/`](./tools/src/).
+  - **Python 3.12.7** (PSF-2.0), **Pillow** (MIT-CMU), **NumPy** (BSD-3-Clause), **OpenSSL** (Apache-2.0), **PyInstaller** (GPL-2.0-or-later kèm *Bootloader Exception*), Microsoft Visual C++ Runtime.
+  - **Tesseract OCR 5.4.0** và dữ liệu `eng.traineddata` (Apache-2.0) cùng các thư viện đi kèm bản dựng UB-Mannheim (trong `tools/bin/tesseract/`). Trong đó có **JBIG-KIT** (GPL-2.0-or-later), **GNU libiconv** (LGPL-2.1-or-later) và **GCC runtime** (GPL-3.0 kèm *GCC Runtime Library Exception*).
+  - **Noto Sans** (SIL OFL 1.1) và **DejaVu Sans** (Bitstream Vera License) trong `tools/assets/fonts/`.
+
+Xem đầy đủ thông báo bản quyền tại [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) và toàn văn giấy phép tại thư mục [`licenses/`](./licenses/).

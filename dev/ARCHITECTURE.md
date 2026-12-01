@@ -321,7 +321,9 @@ pdf-visual-translator/
 ├── ruff.toml                           # [Mới] Chốt line-length = 120, luật E/F/W/B/UP
 ├── input/                              # Thư mục người dùng bỏ PDF lớn > 10 MB
 ├── output/                             # Thư mục kết quả (git-ignored)
-└── THIRD_PARTY_LICENSES.md             # PyMuPDF, Pillow, NumPy, Tesseract, Noto/DejaVu Fonts
+├── LICENSE                             # MIT cho mã nguồn gốc của Luka-Canvas
+├── licenses/                           # Toàn văn giấy phép bên thứ ba (AGPL-3.0, Apache-2.0, OFL-1.1, GPL/LGPL...)
+└── THIRD_PARTY_LICENSES.md             # Thông báo bản quyền: PyMuPDF, Python, Pillow, NumPy, Tesseract + DLL, Noto/DejaVu
 ```
 
 **Ước lượng mức độ tái sử dụng:** Khoảng **60–70% phần hạ tầng sản phẩm** (bảo mật Windows, đóng gói, CI/CD, cơ chế đa-Agent, lấy PDF từ Antigravity, hợp đồng kiểm thử) bê sang dùng lại ngay; công sức lập trình mới tập trung 100% vào **4 mô-đun cốt lõi** (`prepare_engine`, `ocr_parser`, `render_engine`, `pdf_builder`).
