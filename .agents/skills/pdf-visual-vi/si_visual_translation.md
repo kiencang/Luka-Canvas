@@ -141,6 +141,8 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
   - `align`: `"center"` cho nhãn pill, tiêu đề cột bảng, ô bảng ngắn; `"left"` cho đoạn văn/danh sách; `"right"` cho chữ căn lề phải.
   - `valign`: `"top"` cho đoạn văn nhiều dòng trong danh sách đánh số (để dòng đầu ngang hàng với số thứ tự gốc); `"middle"` cho ô bảng và nhãn ngắn.
   - `bg_mode`: mặc định `"auto"` (tự phân biệt nền phẳng, banner chuyển sắc dọc và nền ảnh/CAD); chỉ đặt `"stroke_mask"` khi chữ đè trực tiếp lên nét vẽ CAD/lưới mảnh, hoặc `"solid"` khi muốn tô phẳng tuyệt đối.
+  - `paragraph`: đặt `true` cho **đoạn văn xuôi** nhiều dòng (thân bài, ghi chú, cảnh báo). Công cụ bỏ qua các `\n` bạn gõ, tự ngắt dòng theo bề rộng khung và tránh để dòng cuối chỉ còn một từ. Dùng hai `\n` liên tiếp để tách đoạn. **Không** dùng cho danh sách/nhãn mà mỗi dòng gốc là một ý riêng (khi đó giữ `\n` và không bật `paragraph`).
+  - `justify`: đặt `true` (kèm `paragraph`) khi đoạn gốc **căn đều hai bên** (bìa, văn bản hành chính): các dòng giữa đoạn được giãn khớp mép phải, dòng cuối đoạn giữ nguyên.
   - `size` / `min_size`: đặt đồng bộ `size` cho các mục cùng cấp (vd mọi mục danh sách dùng chung `size: 18`, mọi ô bảng lặp lại dùng chung `size: 15`, `min_size: 12`) để cả trang đều chữ như bản thiết kế gốc.
 
 ---
@@ -151,5 +153,5 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
 - `BOX_COLLISION`: hai đoạn chữ dịch **thực sự chồng lên nhau** (không còn báo cho các khung xóa chỉ chạm nhau). Kiểm tra xem 2 mục liền kề có gom trùng `span_id` không, hoặc đặt `"expand": false` cho mục bị lấn.
 - `UNTRANSLATED_HINT`: cảnh báo theo trang, liệt kê các vùng chữ gốc chưa được dịch nhưng còn chứa từ tiếng Anh thật (không phải mã/số liệu). Chỉ là gợi ý: nếu là nhãn cần dịch thì bổ sung mục `span_ids` tương ứng; nếu là tên riêng/mã cần giữ nguyên thì bỏ qua.
 - `INVALID_SPAN_ID`: đối chiếu lại `page_XXXX_ai.txt` (hoặc `page_XXXX_spans.json`) và sửa đúng mã `S...`.
-- `GROUP_SPREAD`: các mã trong một mục `span_ids` nằm rải rác (ví dụ cùng một nhãn của nhiều hình khác nhau), nếu gộp sẽ xóa luôn hình vẽ ở giữa. Tách thành từng mục riêng cho mỗi nhãn; chỉ đặt `"allow_spread": true` khi thật sự cần gộp.
+- `GROUP_SPREAD`: các mã trong một mục `span_ids` nằm rải rác (ví dụ cùng một nhãn của nhiều hình khác nhau, hoặc các nhãn xếp trên cùng một hàng nhưng cách xa nhau), nếu gộp sẽ xóa luôn hình vẽ ở giữa. Tách thành từng mục riêng cho mỗi nhãn; chỉ đặt `"allow_spread": true` khi thật sự cần gộp.
 - Tối đa 1–2 vòng sửa cho mỗi trang có cảnh báo rồi chuyển tiếp cụm trang tiếp theo.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
 import unicodedata
 from pathlib import Path
@@ -450,6 +451,68 @@ def _erase_box(
     arr[y1:y2, x1:x2, :] = np.array(bg_rgb, dtype=np.uint8)
 
 
+def _greedy_wrap(words: list[str], measure: Any, max_width: float) -> list[str]:
+    lines: list[str] = []
+    cur = words[0]
+    for w in words[1:]:
+        cand = f"{cur} {w}" if cur else w
+        if measure(cand) <= max_width:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines
+
+
+def _wrap_paragraph(words: list[str], measure: Any, max_width: float, mode: str) -> list[str]:
+    """Wrap one paragraph greedily; `flow`/`justify` additionally rescue a one-word last line (a widow).
+
+    The rescue narrows the wrap width (at most 15%) while the line count stays the same, which moves words
+    down so the final line carries at least two. Full-width lines stay full-width for natural prose.
+    """
+    lines = _greedy_wrap(words, measure, max_width)
+    if mode == "greedy" or len(lines) < 2 or len(words) < 3:
+        return lines
+    if len(lines[-1].split(" ")) > 1 or len(lines[-2].split(" ")) < 3:
+        return lines
+    n = len(lines)
+    # Scan downward from the full width: the widest width that keeps `n` lines but gives a two-word last line wins.
+    for step in range(1, 31):
+        trial = _greedy_wrap(words, measure, max_width * (1.0 - 0.005 * step))
+        if len(trial) == n and len(trial[-1].split(" ")) >= 2:
+            return trial
+    return lines
+
+
+def _wrap_text_ex(
+    text: str,
+    fonts: FontRegistry,
+    family: str,
+    bold: bool,
+    size: int,
+    max_width: float,
+    multiline: bool,
+    mode: str = "greedy",
+) -> tuple[list[str], list[bool]]:
+    """Word-wrap paragraphs respecting explicit newlines; also flag each paragraph's final line."""
+    paragraphs = text.split("\n")
+    if not multiline:
+        return paragraphs, [True] * len(paragraphs)
+
+    def measure(t: str) -> float:
+        return fonts.measure_line(t, family, bold, size)
+
+    out_lines: list[str] = []
+    ends: list[bool] = []
+    for para in paragraphs:
+        words = para.split(" ")
+        wrapped = _wrap_paragraph(words, measure, max_width, mode) if para else [""]
+        out_lines.extend(wrapped)
+        ends.extend([False] * (len(wrapped) - 1) + [True])
+    return out_lines, ends
+
+
 def _wrap_text(
     text: str,
     fonts: FontRegistry,
@@ -458,27 +521,18 @@ def _wrap_text(
     size: int,
     max_width: float,
     multiline: bool,
+    mode: str = "greedy",
 ) -> list[str]:
     """Word-wrap paragraphs respecting explicit newlines."""
-    paragraphs = text.split("\n")
-    if not multiline:
-        return paragraphs
-    out_lines: list[str] = []
-    for para in paragraphs:
-        words = para.split(" ")
-        if not words:
-            out_lines.append("")
-            continue
-        cur = words[0]
-        for w in words[1:]:
-            cand = f"{cur} {w}" if cur else w
-            if fonts.measure_line(cand, family, bold, size) <= max_width:
-                cur = cand
-            else:
-                out_lines.append(cur)
-                cur = w
-        out_lines.append(cur)
-    return out_lines
+    return _wrap_text_ex(text, fonts, family, bold, size, max_width, multiline, mode)[0]
+
+
+_SINGLE_NEWLINE = re.compile(r"[ \t]*(?<!\n)\n(?!\n)[ \t]*")
+
+
+def _reflow_text(text: str) -> str:
+    """Join hard-wrapped lines into one paragraph; a blank line (two newlines) still separates paragraphs."""
+    return _SINGLE_NEWLINE.sub(" ", text)
 
 
 def _calc_line_h(size: int, orig_pitch: float | None, in_cell: bool) -> float:
@@ -546,6 +600,7 @@ def _layout_fit(
     orig_pitch: float | None = None,
     in_cell: bool = False,
     force_family: str | None = None,
+    wrap_mode: str = "greedy",
 ) -> tuple[str, int, list[str], bool, float]:
     """Choose best `(family, size, lines, overflowed, overflow_px)` fitting `text` in `(box_w, box_h)`.
 
@@ -560,7 +615,7 @@ def _layout_fit(
         h_slack = 2.0 if not multiline else 3.0
         while lo <= hi:
             mid = (lo + hi) // 2
-            lines = _wrap_text(text, fonts, family, bold, mid, max(4.0, box_w - 2.0), multiline)
+            lines = _wrap_text(text, fonts, family, bold, mid, max(4.0, box_w - 2.0), multiline, wrap_mode)
             max_lw = max((fonts.measure_line(ln, family, bold, mid) for ln in lines), default=0.0)
             lh = _calc_line_h(mid, orig_pitch, in_cell)
             vis_h = _measure_block_ink_h(lines, fonts, family, bold, mid, lh)
@@ -571,7 +626,7 @@ def _layout_fit(
                 hi = mid - 1
         if best is not None:
             return best[0], best[1], False, 0.0
-        lines = _wrap_text(text, fonts, family, bold, hard_floor, max(4.0, box_w - 2.0), multiline)
+        lines = _wrap_text(text, fonts, family, bold, hard_floor, max(4.0, box_w - 2.0), multiline, wrap_mode)
         max_lw = max((fonts.measure_line(ln, family, bold, hard_floor) for ln in lines), default=0.0)
         lh = _calc_line_h(hard_floor, orig_pitch, in_cell)
         vis_h = _measure_block_ink_h(lines, fonts, family, bold, hard_floor, lh)
@@ -583,7 +638,7 @@ def _layout_fit(
         return force_family, sz, lns, ov, ovpx
 
     n_size, n_lines, n_ov, n_ovpx = _try_family("normal")
-    explicit_lines = text.count("\n") + 1
+    explicit_lines = text.count("\n") + 1 if wrap_mode == "greedy" else 10**6
     n_extra_wraps = len(n_lines) > explicit_lines
     # Try NotoSans-Condensed early whenever normal had to shrink >= 2px, overflowed, or broke short lines
     if n_ov or n_extra_wraps or n_size <= max_size - 2 or n_size < min_size:
@@ -673,13 +728,13 @@ def _harmonize_sibling_groups(
 
     for i in range(n):
         a = fitted[i]
-        if a["overflowed"]:
+        if a["overflowed"] or a["wrap_mode"] != "greedy":
             continue
         ax1, ay1, ax2, ay2 = a["box"]
         abw, abh = max(1, ax2 - ax1), max(1, ay2 - ay1)
         for j in range(i + 1, n):
             b = fitted[j]
-            if b["overflowed"]:
+            if b["overflowed"] or b["wrap_mode"] != "greedy":
                 continue
             if (
                 a["bold"] != b["bold"]
@@ -726,7 +781,7 @@ def _harmonize_sibling_groups(
 
     clusters: dict[int, list[dict[str, Any]]] = {}
     for i, item in enumerate(fitted):
-        if item["overflowed"]:
+        if item["overflowed"] or item["wrap_mode"] != "greedy":
             continue
         clusters.setdefault(_find(i), []).append(item)
 
@@ -839,6 +894,9 @@ def _inherit_group_style(ref_spans: list[dict[str, Any]]) -> dict[str, Any]:
 # A span group whose bounding box is more than this many times larger than the sum of its span areas is
 # almost certainly labels from unrelated places (e.g. the same label in three separate figures).
 _MAX_GROUP_SPREAD_RATIO = 6.0
+# ... or when two spans on one row are further apart than this many line heights (and at least this many px).
+_MAX_GROUP_ROW_GAP = 8.0
+_MIN_ROW_GAP_PX = 150.0
 # A manual `box` claims every source span it covers by at least this fraction of the span's own area.
 _BOX_CLAIM_COVERAGE = 0.5
 # Share of ink-like pixels (outside the item's own spans) above which a flat fill would damage a picture.
@@ -847,6 +905,9 @@ _FOREIGN_INK_RATIO = 0.03
 _INK_COLLISION_SHARE = 0.2
 # Furthest a label may grow sideways (px at 250 DPI) when its translation would otherwise have to shrink.
 _WIDE_PAD_X = 700
+# Justified lines must already fill this share of the box, and may stretch each gap by at most this many spaces.
+_JUSTIFY_MIN_FILL = 0.72
+_JUSTIFY_MAX_GAP = 2.2
 
 
 def _foreign_ink_ratio(
@@ -872,6 +933,27 @@ def _foreign_ink_ratio(
     patch = orig_arr[y1:y2, x1:x2, :].astype(np.int16)
     dist = np.abs(patch - np.array(bg_rgb, dtype=np.int16)).sum(axis=2)
     return float(((dist > 90) & outside).sum()) / float(area)
+
+
+def _group_row_gap(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> float:
+    """Largest horizontal gap between row-mates of a group, in median line heights (0 when nothing is far apart).
+
+    Catches labels strung along one row across separate figures, whose thin bounding box hides the spread
+    from the area ratio.
+    """
+    if len(boxes) < 2:
+        return 0.0
+    heights = sorted(max(1, b[3] - b[1]) for b in boxes)
+    med_h = float(heights[len(heights) // 2])
+    worst = 0.0
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1 :]:
+            if min(a[3], b[3]) - max(a[1], b[1]) < 0.5 * med_h:
+                continue  # not on the same row
+            gap = max(a[0], b[0]) - min(a[2], b[2])
+            if gap > worst:
+                worst = float(gap)
+    return worst / med_h if worst >= _MIN_ROW_GAP_PX else 0.0
 
 
 def _group_spread_ratio(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> float:
@@ -956,11 +1038,18 @@ def render_page(
                 errors.append(f"ERROR: page {page_no} item {item_id} (INVALID_SPAN_ID): unknown span_ids {missing}")
                 continue
             ref_spans = [spans_by_id[sid] for sid in span_ids]
-            spread = _group_spread_ratio([s["box"] for s in ref_spans])
-            if spread > _MAX_GROUP_SPREAD_RATIO and not raw.get("allow_spread"):
+            group_boxes = [s["box"] for s in ref_spans]
+            spread = _group_spread_ratio(group_boxes)
+            row_gap = _group_row_gap(group_boxes)
+            if (spread > _MAX_GROUP_SPREAD_RATIO or row_gap > _MAX_GROUP_ROW_GAP) and not raw.get("allow_spread"):
+                why = (
+                    f"bounding box is {spread:.0f}x the area of the spans"
+                    if spread > _MAX_GROUP_SPREAD_RATIO
+                    else f"spans on one row are {row_gap:.0f} line-heights apart"
+                )
                 errors.append(
                     f"ERROR: page {page_no} item {item_id} (GROUP_SPREAD): span_ids {list(span_ids)} are scattered "
-                    f"(bounding box is {spread:.0f}x the area of the spans); erasing it would wipe the drawing in between. "
+                    f"({why}); erasing it would wipe the drawing in between. "
                     "Split the item per label (or set \"allow_spread\": true to force)."
                 )
                 continue
@@ -1010,6 +1099,8 @@ def render_page(
             "rotate": int(raw.get("rotate") if raw.get("rotate") is not None else inherited_style.get("rotate", 0)) % 360,
             "expand": raw.get("expand", "auto"),
             "orig_pitch": orig_pitch,
+            "justify": bool(raw.get("justify")),
+            "paragraph": bool(raw.get("paragraph")) or bool(raw.get("justify")),
         })
 
     # Ignore tiny 1-2 char pure-punctuation OCR artifacts (e.g. stray ')' in table headers) when checking cell barriers
@@ -1181,6 +1272,12 @@ def render_page(
             )
         else:
             is_multiline = bool(it["multiline"])
+        fit_text, wrap_mode = it["text"], "greedy"
+        if it["paragraph"] and rot == 0:
+            # Prose paragraph: ignore the translator's hard line breaks and re-wrap to the box width.
+            fit_text = _reflow_text(it["text"])
+            wrap_mode = "justify" if it["justify"] else "flow"
+            is_multiline = True
 
         # Auto top-align multi-line left-aligned prose outside table cells so first line matches original Y
         eff_valign = it["valign"]
@@ -1200,7 +1297,7 @@ def render_page(
         hard_floor = 11
 
         fam, chosen_sz, lines, overflowed, ov_px = _layout_fit(
-            it["text"],
+            fit_text,
             fonts,
             it["bold"],
             tw,
@@ -1211,6 +1308,7 @@ def render_page(
             multiline=is_multiline,
             orig_pitch=it["orig_pitch"],
             in_cell=it["in_cell"],
+            wrap_mode=wrap_mode,
         )
 
         # Demand-driven widening: Vietnamese is longer than the English it replaces. When a single-line label had to
@@ -1279,6 +1377,8 @@ def render_page(
             "min_sz": min_sz,
             "hard_floor": hard_floor,
             "fam": fam,
+            "fit_text": fit_text,
+            "wrap_mode": wrap_mode,
             "chosen_sz": chosen_sz,
             "lines": lines,
             "overflowed": overflowed,
@@ -1336,8 +1436,27 @@ def render_page(
 
         if rot == 0:
             ink_x0, ink_x1 = float(x2), float(x1)
+            ends = [True] * len(lines)
+            if it["wrap_mode"] == "justify":
+                w_lines, w_ends = _wrap_text_ex(
+                    it["fit_text"], fonts, fam, it["bold"], chosen_sz, max(4.0, tw - 2.0), True, "justify"
+                )
+                if w_lines == lines:
+                    ends = w_ends
             for li, ln in enumerate(lines):
                 lw = fonts.measure_line(ln, fam, it["bold"], chosen_sz)
+                words = ln.split(" ")
+                if not ends[li] and len(words) >= 2 and lw >= _JUSTIFY_MIN_FILL * (bw - 1):
+                    space_w = fonts.measure_line(" ", fam, it["bold"], chosen_sz)
+                    extra = (bw - 1) - lw
+                    if 0 < extra <= _JUSTIFY_MAX_GAP * space_w * (len(words) - 1):
+                        gap = space_w + extra / (len(words) - 1)
+                        wx, wy = float(x1), draw_y_origin + start_y + li * line_h
+                        for word in words:
+                            fonts.draw_line(draw, (wx, wy), word, fam, it["bold"], chosen_sz, it["fg_rgb"])
+                            wx += fonts.measure_line(word, fam, it["bold"], chosen_sz) + gap
+                        ink_x0, ink_x1 = min(ink_x0, float(x1)), max(ink_x1, float(x1) + bw - 1)
+                        continue
                 if it["align"] == "center":
                     lx = x1 + max(0.0, (bw - lw) / 2.0)
                 elif it["align"] == "right":

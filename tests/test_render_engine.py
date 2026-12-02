@@ -17,7 +17,15 @@ SRC_DIR = REPO_ROOT / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from render_engine import FontRegistry, _erase_box, _sample_ring_and_mode, find_fonts_dir, render_page  # noqa: E402
+from render_engine import (  # noqa: E402
+    FontRegistry,
+    _erase_box,
+    _reflow_text,
+    _sample_ring_and_mode,
+    _wrap_text,
+    find_fonts_dir,
+    render_page,
+)
 
 
 class TestRenderEngine(unittest.TestCase):
@@ -105,6 +113,16 @@ class TestRenderEngine(unittest.TestCase):
         self.assertEqual(res["figure_pixel"], [30, 90, 160], "figure between the labels must stay untouched")
         self.assertEqual(layout["translated"], [])
 
+    def test_labels_strung_along_one_row_are_rejected_too(self) -> None:
+        # Thin bounding box (so the area ratio stays small) but the labels sit in different figures far apart
+        spans = [
+            {"id": "S1", "box": [20, 100, 140, 122], "text": "Connector", "style": self._style()},
+            {"id": "S2", "box": [330, 100, 450, 122], "text": "Connector", "style": self._style()},
+            {"id": "S3", "box": [640, 100, 760, 122], "text": "Connector", "style": self._style()},
+        ]
+        res, _ = self._render_with(spans, [{"id": "T1", "span_ids": ["S1", "S2", "S3"], "text": "Đầu nối"}])
+        self.assertTrue(any("GROUP_SPREAD" in e and "line-heights apart" in e for e in res["errors"]), res["errors"])
+
     def test_scattered_span_group_can_be_forced(self) -> None:
         spans = [
             {"id": "S1", "box": [20, 20, 140, 42], "text": "A", "style": self._style()},
@@ -165,12 +183,12 @@ class TestRenderEngine(unittest.TestCase):
         # Two labels of one item on the same row with a coloured figure between them: the item's box covers the figure.
         spans = [
             {"id": "S1", "box": [250, 200, 300, 222], "text": "left", "style": self._style(), "source": "native"},
-            {"id": "S2", "box": [500, 200, 550, 222], "text": "right", "style": self._style(), "source": "native"},
+            {"id": "S2", "box": [415, 200, 465, 222], "text": "right", "style": self._style(), "source": "native"},
         ]
         res, layout = self._render_with(
             spans,
             [{"id": "T1", "span_ids": ["S1", "S2"], "text": "Trái phải", "expand": False}],
-            figure=(330, 204, 470, 218),
+            figure=(320, 204, 395, 218),
         )
         self.assertEqual(res["errors"], [])
         rec = layout["translated"][0]
@@ -194,8 +212,11 @@ class TestRenderEngine(unittest.TestCase):
             (work / "translations" / "page_0001.json").write_text(
                 json.dumps({"page": 1, "items": items}, ensure_ascii=False), encoding="utf-8"
             )
-            render_page(1, work, self.fonts)
-            return json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            res = render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            layout["_warnings"] = res["warnings"]
+            layout["_pixels"] = np.array(Image.open(res["out_png"]).convert("L"))
+            return layout
 
     def test_short_label_grows_sideways_into_free_space_instead_of_shrinking(self) -> None:
         spans = [{"id": "S1", "box": [40, 100, 140, 124], "text": "Cap", "source": "native", "style": self._style()}]
@@ -225,6 +246,76 @@ class TestRenderEngine(unittest.TestCase):
         fams = {r["font_family"] for r in layout["translated"]}
         self.assertEqual(len(sizes), 1, sizes)
         self.assertEqual(len(fams), 1, fams)
+
+    PARA = (
+        "Động cơ SureServo có thể lắp theo mọi hướng. Tuy nhiên, hãy lắp ở vị trí ngăn dầu của cơ cấu truyền "
+        "động cơ khí thấm vào vỏ động cơ qua phớt trục. Các đầu nối cáp động cơ nên hướng xuống dưới."
+    )
+
+    def test_reflow_joins_hard_breaks_but_keeps_paragraph_breaks(self) -> None:
+        self.assertEqual(_reflow_text("a b" + chr(10) + "c d"), "a b c d")
+        self.assertEqual(_reflow_text("a" + chr(10) * 2 + "b"), "a" + chr(10) * 2 + "b")
+
+    def test_flow_wrap_rescues_a_one_word_last_line_without_adding_lines(self) -> None:
+        text = "Một hai ba bốn năm sáu bảy tám chín mười mười một mười hai"
+        rescued = 0
+        for width in range(250, 420, 7):
+            greedy = _wrap_text(text, self.fonts, "normal", False, 20, width, True, "greedy")
+            flow = _wrap_text(text, self.fonts, "normal", False, 20, width, True, "flow")
+            self.assertEqual(len(greedy), len(flow), "rescue must not add lines")
+            self.assertEqual(" ".join(greedy), " ".join(flow), "no word may be lost or reordered")
+            for ln in flow:
+                self.assertLessEqual(self.fonts.measure_line(ln, "normal", False, 20), width)
+            if len(greedy) > 1 and len(greedy[-1].split(" ")) == 1:
+                rescued += int(len(flow[-1].split(" ")) > 1)
+            else:
+                self.assertEqual(greedy, flow, "paragraphs without a widow keep the natural greedy wrap")
+        self.assertGreater(rescued, 0, "the scan must contain at least one rescued widow")
+
+    def test_flow_wrap_rescues_widow_found_in_real_sureservo_text(self) -> None:
+        text = "Đầu nối CN1 cung cấp giao diện cho ba nhóm tín hiệu:"
+        greedy = _wrap_text(text, self.fonts, "normal", False, 39, 983, True, "greedy")
+        flow = _wrap_text(text, self.fonts, "normal", False, 39, 983, True, "flow")
+        self.assertEqual(len(greedy[-1].split(" ")), 1, "precondition: greedy leaves the word 'hiệu:' alone")
+        self.assertGreaterEqual(len(flow[-1].split(" ")), 2)
+        self.assertEqual(len(greedy), len(flow))
+
+    def test_reflow_drops_indentation_after_hard_breaks(self) -> None:
+        self.assertEqual(_reflow_text("tham chiếu" + chr(10) + "    encoder"), "tham chiếu encoder")
+
+    def test_paragraph_item_ignores_hard_breaks_and_fits_its_box(self) -> None:
+        spans = [
+            {"id": f"S{i}", "box": [40, 40 + i * 28, 400, 66 + i * 28], "text": f"line {i}", "source": "native", "style": self._style()}
+            for i in range(4)
+        ]
+        hard = self.PARA.replace("truyền ", "truyền" + chr(10))  # translator-style hard break at an English line end
+        layout = self._render_labels(
+            [{"id": "T1", "span_ids": [f"S{i}" for i in range(4)], "text": hard, "paragraph": True}], spans
+        )
+        self.assertFalse(any("OVERFLOW" in w for w in layout["_warnings"]), layout["_warnings"])
+        rec = layout["translated"][0]
+        self.assertEqual(rec["text"], hard, "layout keeps the translator's original text")
+
+    def test_justified_lines_reach_the_right_edge_and_last_line_stays_ragged(self) -> None:
+        spans = [
+            {"id": f"S{i}", "box": [40, 40 + i * 28, 400, 66 + i * 28], "text": f"line {i}", "source": "native", "style": self._style()}
+            for i in range(4)
+        ]
+        layout = self._render_labels(
+            [{"id": "T1", "span_ids": [f"S{i}" for i in range(4)], "text": self.PARA, "justify": True}], spans
+        )
+        box = layout["translated"][0]["box"]
+        pix = layout["_pixels"]
+        right_edges = []
+        for y in range(box[1], box[3]):
+            row = np.where(pix[y, box[0] : box[2] + 4] < 128)[0]
+            if row.size:
+                right_edges.append(box[0] + int(row.max()))
+        self.assertTrue(right_edges)
+        full = [e for e in right_edges if e >= box[2] - 8]
+        self.assertGreaterEqual(len(full), 2, "interior lines must be stretched to the right edge")
+        # the paragraph's last line is not stretched: the lowest inked row ends well short of the edge
+        self.assertLess(right_edges[-1], box[2] - 20)
 
     def test_render_page_table_cell_snap_nfc_rotation_and_qa_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rend_test_") as td:

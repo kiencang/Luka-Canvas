@@ -9,7 +9,10 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 - `dev/layout_metrics.py` (mới, dành cho phát triển): chạy lại render cho các thư mục `work\` thử nghiệm và ghi chỉ số kiểu chữ (số mục co nhỏ, độ chênh cỡ chữ trong cùng nhóm, nhóm trộn font thường/hẹp, số cảnh báo theo loại) cùng bản sao ảnh xem trước để so sánh trước/sau khi sửa công cụ.
 
+- **`paragraph` và `justify` cho đoạn văn xuôi:** mục dịch đặt `"paragraph": true` thì công cụ bỏ qua các `\n` do người dịch gõ, tự ngắt dòng theo bề rộng khung (hai `\n` liên tiếp = ngắt đoạn) và cứu dòng cuối chỉ còn một từ bằng cách thu hẹp chiều rộng ngắt tối đa 15% mà không thêm dòng. `"justify": true` còn giãn các dòng giữa đoạn khớp mép phải (chỉ khi dòng đã đầy ≥72% khung và mỗi khoảng trắng giãn tối đa 2,2 lần); dòng cuối đoạn giữ nguyên. Không bật thì hành vi cũ không đổi. Mục `paragraph` không tham gia khóa cỡ chữ theo nhóm.
+
 ### Changed
+- **`GROUP_SPREAD` bắt thêm các nhãn xếp một hàng nhưng cách xa nhau** (hai vùng chữ cùng hàng cách nhau ≥150px và ≥8 lần chiều cao dòng), vốn lọt qua kiểm tra diện tích vì hộp bao rất mỏng; gộp kiểu này từng xóa dải ngang qua nhiều hình.
 - **Chữ trong nhãn đơn dòng không còn co nhỏ khi bên cạnh còn chỗ trống:** khi bản dịch phải thu nhỏ, đổi sang font hẹp hoặc tràn, công cụ mở rộng khung sang ngang (tối đa 700px ở 250 DPI) vào vùng nền thật sự trống rồi mới chọn cỡ chữ; dừng trước nét ảnh, đường kẻ và vùng chữ lân cận. Không áp dụng cho ô bảng và chữ nhiều dòng.
 - **Cỡ chữ và font đồng đều hơn trong cùng cột/danh sách:** việc khóa chung `(font, cỡ chữ)` cho các mục anh em nay áp dụng cả với mục đặt `size` trong JSON (xem `size` là mức trần chung) và cho các nhãn đơn dòng xếp thành một cột (cùng mép, cùng cỡ gốc). Bỏ qua nhóm nếu cỡ chung thấp hơn `min_size` của một thành viên, tránh sinh `TINY_FONT`.
   - Đo trên 19 trang thử: mục co nhỏ dưới 80% cỡ gốc giảm 8 → 2, độ chênh cỡ chữ trong nhóm 0.119 → 0.073, nhóm trộn font 20 → 13, `TINY_FONT` 5 → 0.
