@@ -49,10 +49,15 @@ def extract_vector_barriers(
         elif dx >= 16.0 and dy >= 14.0 and dx <= 450.0 and dy <= 180.0:
             diag_lines.append([round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)])
 
+    # get_drawings() yields unrotated-page coordinates; map into the displayed (/Rotate-aware) frame.
+    rot_matrix = page.rotation_matrix if int(getattr(page, "rotation", 0) or 0) % 360 else None
+
     for dr in page.get_drawings():
         r = dr.get("rect")
         if r is None:
             continue
+        if rot_matrix is not None:
+            r = pymupdf.Rect(r) * rot_matrix
         rw, rh = r.width * scale, r.height * scale
         dtype = dr.get("type") or ""
         # Thin filled rule rectangle (aspect + length guard skips outlined text glyphs like '[', ']', 'I', 'l')
@@ -81,9 +86,13 @@ def extract_vector_barriers(
             op = item[0]
             if op == "l":
                 p1, p2 = item[1], item[2]
+                if rot_matrix is not None:
+                    p1, p2 = pymupdf.Point(p1) * rot_matrix, pymupdf.Point(p2) * rot_matrix
                 _add_seg(p1.x * scale, p1.y * scale, p2.x * scale, p2.y * scale)
             elif op == "re":
                 rr = item[1]
+                if rot_matrix is not None:
+                    rr = pymupdf.Rect(rr) * rot_matrix
                 x0, y0, x1, y1 = rr.x0 * scale, rr.y0 * scale, rr.x1 * scale, rr.y1 * scale
                 if (x1 - x0) >= min_len_px and (y1 - y0) >= min_len_px:
                     _add_seg(x0, y0, x1, y0)

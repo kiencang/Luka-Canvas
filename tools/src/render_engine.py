@@ -819,6 +819,35 @@ def _inherit_group_style(ref_spans: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+# A span group whose bounding box is more than this many times larger than the sum of its span areas is
+# almost certainly labels from unrelated places (e.g. the same label in three separate figures).
+_MAX_GROUP_SPREAD_RATIO = 6.0
+# A manual `box` claims every source span it covers by at least this fraction of the span's own area.
+_BOX_CLAIM_COVERAGE = 0.5
+
+
+def _group_spread_ratio(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> float:
+    """Ratio of the group's bounding-box area to the summed span areas (1.0 for a tight paragraph)."""
+    if len(boxes) < 2:
+        return 1.0
+    x0 = min(b[0] for b in boxes)
+    y0 = min(b[1] for b in boxes)
+    x1 = max(b[2] for b in boxes)
+    y1 = max(b[3] for b in boxes)
+    total = sum(max(1, (b[2] - b[0]) * (b[3] - b[1])) for b in boxes)
+    return max(1, (x1 - x0) * (y1 - y0)) / float(total)
+
+
+def _box_coverage(span_box: list[int] | tuple[int, int, int, int], cover: tuple[int, int, int, int]) -> float:
+    """Fraction of `span_box` area that lies inside `cover`."""
+    ix0, iy0 = max(span_box[0], cover[0]), max(span_box[1], cover[1])
+    ix1, iy1 = min(span_box[2], cover[2]), min(span_box[3], cover[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    area = max(1, (span_box[2] - span_box[0]) * (span_box[3] - span_box[1]))
+    return ((ix1 - ix0) * (iy1 - iy0)) / float(area)
+
+
 def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
     ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
@@ -890,6 +919,14 @@ def render_page(
                 errors.append(f"ERROR: page {page_no} item {item_id} (INVALID_SPAN_ID): unknown span_ids {missing}")
                 continue
             ref_spans = [spans_by_id[sid] for sid in span_ids]
+            spread = _group_spread_ratio([s["box"] for s in ref_spans])
+            if spread > _MAX_GROUP_SPREAD_RATIO and not raw.get("allow_spread"):
+                errors.append(
+                    f"ERROR: page {page_no} item {item_id} (GROUP_SPREAD): span_ids {list(span_ids)} are scattered "
+                    f"(bounding box is {spread:.0f}x the area of the spans); erasing it would wipe the drawing in between. "
+                    "Split the item per label (or set \"allow_spread\": true to force)."
+                )
+                continue
             claimed_span_ids.update(span_ids)
             base_box = (
                 min(s["box"][0] for s in ref_spans),
@@ -901,6 +938,11 @@ def render_page(
             inherited_style = _inherit_group_style(ref_spans)
         elif explicit_box and len(explicit_box) == 4:
             base_box = tuple(int(round(v)) for v in explicit_box)  # type: ignore[assignment]
+            # A manual box replaces whatever OCR/native spans it covers: claim them so they are neither treated as
+            # untouched barriers nor re-embedded as stale source text in the searchable layer.
+            for sid, sp in spans_by_id.items():
+                if _box_coverage(sp["box"], base_box) >= _BOX_CLAIM_COVERAGE:
+                    claimed_span_ids.add(sid)
         else:
             errors.append(f"ERROR: page {page_no} item {item_id} (MISSING_BOX): provide span_ids or box")
             continue

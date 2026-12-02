@@ -2,6 +2,15 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Fixed
+- **Trang có thuộc tính `/Rotate` (catalog khổ ngang, trang in ghép đôi) không còn bị đặt chữ và xóa nền sai chỗ:**
+  - `prepare_engine.py` / `layout_barriers.py`: PyMuPDF trả tọa độ chữ và nét vẽ theo hệ chưa xoay trong khi ảnh trang đã xoay, nên khung chữ nằm ngoài ảnh (`OUT_OF_BOUNDS`) và công cụ xóa nhầm chữ gốc. Nay mọi khung chữ, hướng chữ (`rotate`) và đường kẻ bảng được quy về hệ hiển thị bằng `page.rotation_matrix`.
+  - **Lưu ý:** trên trang xoay, mã `S...` và tọa độ được đánh lại; các tệp `work\translations\page_XXXX.json` viết trước bản vá này cho trang xoay phải được lập lại sau khi chạy `prepare`.
+  - `tests/test_rotated_pages.py` (mới): khung chữ phủ đúng mực chữ và đường kẻ nằm đúng nét vẽ ở cả 4 góc xoay.
+- **Nhóm `span_ids` rải rác không còn xóa luôn hình vẽ ở giữa:** `render_engine.py` báo `ERROR ... (GROUP_SPREAD)` và bỏ qua mục khi hộp bao của nhóm lớn hơn 6 lần tổng diện tích các vùng chữ (ví dụ gộp cùng một nhãn của ba hình khác nhau). Đặt `"allow_spread": true` nếu thật sự muốn gộp.
+- **Mục `box` thủ công nay "nhận" các vùng chữ gốc mà nó che phủ (từ 50% diện tích):** vùng đó không còn bị coi là vật cản khi mở rộng khung và không còn bị ghi lại thành chữ gốc trùng trong lớp chữ ẩn của PDF.
+
 ## [0.2.2] - 2026-12-01
 ### Added
 - **Giấy phép rõ ràng:** mã nguồn gốc phát hành theo MIT (`LICENSE`).

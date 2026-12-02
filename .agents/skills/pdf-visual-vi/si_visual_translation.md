@@ -150,4 +150,5 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
 - `TINY_FONT` / `OVERFLOW`: mở xem `work\rendered_previews\page_XXXX.jpg`, rút gọn câu dịch cho súc tích hơn (vẫn giữ đúng thuật ngữ trong `work\glossary.md`) hoặc thêm `\n` chia dòng hợp lý, rồi chạy render lại riêng trang đó (`-Pages '<p>'`).
 - `BOX_COLLISION`: kiểm tra xem 2 mục liền kề có gom trùng `span_id` không, hoặc đặt `"expand": false` cho mục bị lấn.
 - `INVALID_SPAN_ID`: đối chiếu lại `page_XXXX_ai.txt` (hoặc `page_XXXX_spans.json`) và sửa đúng mã `S...`.
+- `GROUP_SPREAD`: các mã trong một mục `span_ids` nằm rải rác (ví dụ cùng một nhãn của nhiều hình khác nhau), nếu gộp sẽ xóa luôn hình vẽ ở giữa. Tách thành từng mục riêng cho mỗi nhãn; chỉ đặt `"allow_spread": true` khi thật sự cần gộp.
 - Tối đa 1–2 vòng sửa cho mỗi trang có cảnh báo rồi chuyển tiếp cụm trang tiếp theo.

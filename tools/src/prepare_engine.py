@@ -98,23 +98,30 @@ def _angle_from_dir(dx: float, dy: float) -> int:
 def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, Any]]:
     """Extract native PDF text lines as spans in pixel coordinates (at target DPI)."""
     d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+    # PyMuPDF reports text geometry in the unrotated page frame, whereas the rendered pixmap honours /Rotate.
+    # Map every box (and text direction) into the displayed frame so span boxes line up with the page image.
+    page_rotation = int(getattr(page, "rotation", 0) or 0) % 360
+    rot_matrix = page.rotation_matrix if page_rotation else None
     spans: list[dict[str, Any]] = []
     for blk in d.get("blocks", []):
         if blk.get("type", 0) != 0:
             continue
         for line in blk.get("lines", []):
             dx, dy = line.get("dir", (1.0, 0.0))
-            rot = _angle_from_dir(dx, dy)
+            rot = (_angle_from_dir(dx, dy) - page_rotation) % 360
             parts = [s for s in line.get("spans", []) if (s.get("text") or "").strip()]
             if not parts:
                 continue
             txt = " ".join(s["text"].strip() for s in parts).strip()
             if not txt:
                 continue
-            bx0 = min(s["bbox"][0] for s in parts) * scale
-            by0 = min(s["bbox"][1] for s in parts) * scale
-            bx1 = max(s["bbox"][2] for s in parts) * scale
-            by1 = max(s["bbox"][3] for s in parts) * scale
+            ux0 = min(s["bbox"][0] for s in parts)
+            uy0 = min(s["bbox"][1] for s in parts)
+            ux1 = max(s["bbox"][2] for s in parts)
+            uy1 = max(s["bbox"][3] for s in parts)
+            if rot_matrix is not None:
+                ux0, uy0, ux1, uy1 = tuple(pymupdf.Rect(ux0, uy0, ux1, uy1) * rot_matrix)
+            bx0, by0, bx1, by1 = ux0 * scale, uy0 * scale, ux1 * scale, uy1 * scale
             main = max(parts, key=lambda s: len(s.get("text", "")))
             flags = int(main.get("flags", 0))
             font_name = str(main.get("font", "")).lower()

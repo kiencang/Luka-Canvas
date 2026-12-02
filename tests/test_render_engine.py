@@ -67,6 +67,67 @@ class TestRenderEngine(unittest.TestCase):
         # Blue CAD line remains intact (blue channel stays much higher than red channel)
         self.assertGreater(int(arr[61, 120, 2]) - int(arr[61, 120, 0]), 100)
 
+    def _render_with(self, spans: list[dict], items: list[dict]) -> tuple[dict, dict]:
+        with tempfile.TemporaryDirectory(prefix="luka_rend_p0_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+            im = Image.new("RGB", (800, 500), (255, 255, 255))
+            # A "figure" in the middle that must survive scattered-group mistakes
+            ImageDraw.Draw(im).rectangle([300, 150, 500, 350], fill=(30, 90, 160))
+            im.save(work / "pages" / "page_0001.png")
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps({"h_lines": [], "v_lines": []}))
+            (work / "pages" / "page_0001_spans.json").write_text(
+                json.dumps({"page": 1, "width_px": 800, "height_px": 500, "spans": spans}), encoding="utf-8"
+            )
+            (work / "translations" / "page_0001.json").write_text(
+                json.dumps({"page": 1, "items": items}, ensure_ascii=False), encoding="utf-8"
+            )
+            res = render_page(1, work, self.fonts)
+            layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+            arr = np.array(Image.open(res["out_png"]).convert("RGB"))
+            res["figure_pixel"] = arr[250, 400].tolist()
+            return res, layout
+
+    @staticmethod
+    def _style() -> dict:
+        return {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}
+
+    def test_scattered_span_group_is_rejected_and_does_not_wipe_figure(self) -> None:
+        spans = [
+            {"id": "S1", "box": [20, 20, 140, 42], "text": "Main circuit", "style": self._style()},
+            {"id": "S2", "box": [640, 440, 760, 462], "text": "Main circuit", "style": self._style()},
+        ]
+        res, layout = self._render_with(spans, [{"id": "T1", "span_ids": ["S1", "S2"], "text": "Mạch chính"}])
+        self.assertTrue(any("GROUP_SPREAD" in e for e in res["errors"]), res["errors"])
+        self.assertEqual(res["figure_pixel"], [30, 90, 160], "figure between the labels must stay untouched")
+        self.assertEqual(layout["translated"], [])
+
+    def test_scattered_span_group_can_be_forced(self) -> None:
+        spans = [
+            {"id": "S1", "box": [20, 20, 140, 42], "text": "A", "style": self._style()},
+            {"id": "S2", "box": [640, 440, 760, 462], "text": "B", "style": self._style()},
+        ]
+        res, _ = self._render_with(spans, [{"id": "T1", "span_ids": ["S1", "S2"], "text": "AB", "allow_spread": True}])
+        self.assertFalse(any("GROUP_SPREAD" in e for e in res["errors"]), res["errors"])
+
+    def test_stacked_paragraph_lines_are_not_flagged_as_spread(self) -> None:
+        spans = [
+            {"id": f"S{i}", "box": [20, 20 + i * 26, 360 - 40 * (i % 2), 42 + i * 26], "text": f"line {i}", "style": self._style()}
+            for i in range(4)
+        ]
+        res, _ = self._render_with(spans, [{"id": "T1", "span_ids": [f"S{i}" for i in range(4)], "text": "Đoạn văn bốn dòng"}])
+        self.assertEqual(res["errors"], [])
+
+    def test_manual_box_claims_covered_spans_for_the_searchable_layer(self) -> None:
+        spans = [
+            {"id": "S1", "box": [20, 20, 140, 42], "text": "Operating pressure(MPa", "style": self._style()},
+            {"id": "S2", "box": [600, 400, 700, 422], "text": "Untouched label", "style": self._style()},
+        ]
+        res, layout = self._render_with(spans, [{"id": "T1", "box": [10, 15, 150, 48], "text": "Áp suất làm việc (MPa)"}])
+        self.assertEqual(res["errors"], [])
+        self.assertEqual([u["id"] for u in layout["untouched"]], ["S2"], "covered source span must not be re-embedded")
+
     def test_render_page_table_cell_snap_nfc_rotation_and_qa_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rend_test_") as td:
             work = Path(td) / "work"
