@@ -19,6 +19,7 @@ from layout_barriers import extract_vector_barriers
 from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
 from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_ratio
 from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe_out_directory
+from span_quality import is_noise_span
 
 # Per-document artifacts inside work\ that must never leak from one source PDF into another
 _CTRL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -91,6 +92,9 @@ def parse_page_spec(spec: str, total_pages: int) -> list[int]:
     return sorted(pages)
 
 
+_SYMBOL_FONT = re.compile(r"symbol|dingbat|wingding|webding|zapf|metasond")
+
+
 def _angle_from_dir(dx: float, dy: float) -> int:
     """Snap PyMuPDF line direction vector to 0, 90, 180, or 270 degrees CCW."""
     ang = math.degrees(math.atan2(-dy, dx)) % 360.0
@@ -128,6 +132,7 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
             main = max(parts, key=lambda s: len(s.get("text", "")))
             flags = int(main.get("flags", 0))
             font_name = str(main.get("font", "")).lower()
+            is_symbol = bool(_SYMBOL_FONT.search(font_name))
             is_bold = bool(flags & 16) or ("bold" in font_name) or ("black" in font_name)
             color_int = int(main.get("color", 0))
             color_hex = f"#{color_int:06X}"
@@ -136,12 +141,13 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
                 "box": [int(round(bx0)), int(round(by0)), int(round(bx1)), int(round(by1))],
                 "text": txt,
                 "source": "native",
-                "likely_keep": is_likely_keep(txt),
+                "likely_keep": is_symbol or is_likely_keep(txt),
                 "style": {
                     "bold": is_bold,
                     "size_px": size_px,
                     "color": color_hex,
                     "rotate": rot,
+                    **({"symbol": True} if is_symbol else {}),
                 },
             })
     return spans
@@ -166,6 +172,8 @@ def _is_safe_omit_from_ai_view(sp: dict[str, Any]) -> bool:
     """
     if not sp.get("likely_keep", False):
         return False
+    if (sp.get("style") or {}).get("symbol"):
+        return True  # glyphs from symbol/dingbat fonts (boxed numbers, arrows) carry no translatable words
     t = (sp.get("text") or "").strip()
     if not t or len(t) == 1:
         return True
@@ -185,15 +193,23 @@ def format_ai_spans_txt(
     ocr_warning: str | None = None,
 ) -> tuple[str, int]:
     """Build a compact 1-line-per-span text view for the AI Agent while preserving exact original `S...` IDs."""
-    kept: list[dict[str, Any]] = [sp for sp in spans if not _is_safe_omit_from_ai_view(sp)]
+    kept: list[dict[str, Any]] = []
+    code_omitted = noise_omitted = 0
+    for sp in spans:
+        if _is_safe_omit_from_ai_view(sp):
+            code_omitted += 1
+        elif is_noise_span(sp):
+            noise_omitted += 1  # OCR speckle on drawings/photos: nothing the translator should see
+        else:
+            kept.append(sp)
     total = len(spans)
     shown = len(kept)
-    omitted = total - shown
+    noise_note = f", {noise_omitted} OCR noise omitted" if noise_omitted else ""
     src_note = f"; full JSON: {spans_filename}" if spans_filename else ""
     warn_note = f" | OCR_WARNING: {ocr_warning}" if ocr_warning else ""
     lines = [
         f"# Page {page_no} | {width_px}x{height_px}px | mode={mode} | "
-        f"showing {shown}/{total} spans ({omitted} numeric/code omitted{src_note}){warn_note}"
+        f"showing {shown}/{total} spans ({code_omitted} numeric/code omitted{noise_note}{src_note}){warn_note}"
     ]
     for sp in kept:
         x1, y1, x2, y2 = sp["box"]
@@ -256,7 +272,7 @@ def _extract_page_overview_lines(spans: list[dict[str, Any]], width_px: int, hei
     """Build clean coordinate-free reading lines for one page (column-aware for 2-column layouts)."""
     clean: list[dict[str, Any]] = []
     for sp in spans:
-        if _is_safe_omit_from_ai_view(sp):
+        if _is_safe_omit_from_ai_view(sp) or is_noise_span(sp):
             continue
         txt = " ".join(str(sp.get("text") or "").split())
         if not txt:

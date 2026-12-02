@@ -93,6 +93,22 @@ class TestCli(unittest.TestCase):
             with pymupdf.open(out_pdf) as res_doc:
                 self.assertIn("xi-lanh khí nén", res_doc[0].get_text())
 
+    def test_symbol_font_spans_are_omitted_from_ai_view(self) -> None:
+        from prepare_engine import _SYMBOL_FONT, format_ai_spans_txt
+
+        self.assertTrue(_SYMBOL_FONT.search("psosymwingdingb"))
+        self.assertTrue(_SYMBOL_FONT.search("metasond"))
+        self.assertFalse(_SYMBOL_FONT.search("metacondlf-roman"))
+        base = {"likely_keep": True, "source": "native"}
+        spans = [
+            {"id": "S1", "box": [10, 10, 40, 30], "text": "aJ", "style": {"bold": False, "size_px": 20, "color": "#000000", "rotate": 0, "symbol": True}, **base},
+            {"id": "S2", "box": [10, 50, 200, 70], "text": "Piston rod", "style": {"bold": False, "size_px": 20, "color": "#000000", "rotate": 0}, "likely_keep": False, "source": "native"},
+        ]
+        ai_txt, shown = format_ai_spans_txt(1, 500, 500, "native", spans)
+        self.assertEqual(shown, 1)
+        self.assertNotIn("aJ", ai_txt)
+        self.assertIn("Piston rod", ai_txt)
+
     def test_invalid_cli_arguments_rejected(self) -> None:
         with self.assertRaises(SystemExit):
             cli.main(["--mode", "prepare", "--dpi", "10"])
@@ -120,7 +136,10 @@ class TestCli(unittest.TestCase):
         ]
 
         ai_txt, shown = format_ai_spans_txt(1, 1792, 2451, "ocr", spans, spans_filename="page_0001_spans.json")
-        self.assertEqual(shown, 12)
+        # 14 spans - 2 numeric/code (S2, S3) - 1 OCR speckle (S14 "Fa", conf 25) = 11 shown
+        self.assertEqual(shown, 11)
+        self.assertIn("2 numeric/code omitted, 1 OCR noise omitted", ai_txt)
+        self.assertNotIn("S14", ai_txt)
         self.assertNotIn("20.5", ai_txt)
         self.assertNotIn("F-ACQ12LB", ai_txt)
         # Exact original IDs preserved (no renumbering past omitted S2/S3)

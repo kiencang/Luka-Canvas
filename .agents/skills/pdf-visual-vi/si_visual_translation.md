@@ -105,6 +105,7 @@ Mỗi dòng trong `work\pages\page_XXXX_ai.txt` có dạng gọn:
 S2 [100,98,540,147] 45px | Compact cylinder
 S5 [129,308,265,324] 15pxB | Accessories,
 ```
+Dòng tiêu đề của tệp ghi số vùng bị lược (`N numeric/code omitted`, `N OCR noise omitted`): đó là số/mã, ký hiệu font biểu tượng và chữ rác OCR — không cần dịch, giữ nguyên trên ảnh gốc.
 Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.json` (không đánh số lại). Khi bạn ghi `span_ids`, công cụ tự tra tọa độ chính xác tới 0 pixel từ `page_XXXX_spans.json` gốc và tự khớp viền bảng từ `barriers.json`:
 
 ```json

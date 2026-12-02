@@ -26,6 +26,8 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
   - `prepare_engine.py`: chữ trích từ PDF điện tử loại bỏ ký tự điều khiển (dấu thin-space) ngay từ đầu, nên `ai.txt` và cảnh báo không còn chứa `\x03`.
   - `span_quality.py`: bộ lọc chữ rác OCR chặt hơn — bỏ dấu câu trơ (`|`, `{`, `/ |`), ký tự thay thế `�`, 1–3 chữ cái đơn lẻ (độ tin cậy <90 hoặc hộp quá cao-hẹp/quá to), mảnh toàn từ ngắn có độ tin cậy <75 (`of yd`) và chữ số đơn lẻ có độ tin cậy <70. Số chú thích, từ thật (`FIGURE`, `ALTERNATOR`) vẫn giữ. Trên trang scan sổ tay quân sự, lớp chữ ẩn từ 64 → 39 vùng chỉ còn số chú thích và tham chiếu.
 
+- **Chữ rác OCR và ký hiệu font biểu tượng không còn làm nhiễu `ai.txt`:** vùng chữ OCR bị bộ lọc `span_quality` coi là rác được ẩn khỏi `page_XXXX_ai.txt` và `document_overview.txt` (tiêu đề ghi thêm `N OCR noise omitted`; tệp `spans.json` vẫn đủ). Vùng chữ lấy từ font biểu tượng (Symbol, Wingdings, Zapf Dingbats, `MetaSond` của Festo — số trong khung, mũi tên) được đánh dấu `style.symbol` và xếp vào nhóm số/mã bị lược khỏi bản xem gọn, không còn xuất hiện như `aC`, `aJ`.
+
 ### Fixed
 - **Trang có thuộc tính `/Rotate` (catalog khổ ngang, trang in ghép đôi) không còn bị đặt chữ và xóa nền sai chỗ:**
   - `prepare_engine.py` / `layout_barriers.py`: PyMuPDF trả tọa độ chữ và nét vẽ theo hệ chưa xoay trong khi ảnh trang đã xoay, nên khung chữ nằm ngoài ảnh (`OUT_OF_BOUNDS`) và công cụ xóa nhầm chữ gốc. Nay mọi khung chữ, hướng chữ (`rotate`) và đường kẻ bảng được quy về hệ hiển thị bằng `page.rotation_matrix`.
