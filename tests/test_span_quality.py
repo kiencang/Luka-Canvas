@@ -37,6 +37,8 @@ class TestSpanQuality(unittest.TestCase):
         self.assertFalse(is_noise_span(_sp("S1", "SECTION II", source="ocr", conf=77.0)))
         self.assertFalse(is_noise_span(_sp("S2", "113.1", source="ocr", conf=22.0)))
         self.assertFalse(is_noise_span(_sp("S3", "M6x1.0", source="ocr", conf=50.0)))
+        # Banner text read at low confidence but forming a long word run is real (seen on NSK gradient banners)
+        self.assertFalse(is_noise_span(_sp("S5", "Click!Speedy,Applicablelseries", source="ocr", conf=18.3)))
         # Native spans carry no confidence and are never treated as OCR noise
         self.assertFalse(is_noise_span(_sp("S4", "aC", source="native")))
 

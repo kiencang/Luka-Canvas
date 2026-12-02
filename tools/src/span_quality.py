@@ -13,7 +13,8 @@ _OCR_SOFT_FLOOR = 60.0
 _HINT_MIN_OCR_CONF = 70.0
 
 _WORD_RE = re.compile(r"[A-Za-z]+")
-_CTRL_RE = re.compile(r"[\x00-\x1f]")
+_LONG_WORD_RE = re.compile(r"[A-Za-z]{8,}")
+_CTRL_RE =re.compile(r"[\x00-\x1f]")
 _URL_RE = re.compile(r"(https?://|www\.|@\w+\.\w+)", re.IGNORECASE)
 # Short lowercase tokens that are legitimately kept as-is in technical documents.
 _KEEP_WORDS = frozenset({"mm", "cm", "kg", "min", "max", "rpm", "bar", "psi", "mpa", "kpa", "dia", "std", "ref", "pcs"})
@@ -35,6 +36,10 @@ def is_noise_span(sp: dict[str, Any]) -> bool:
         return True
     alnum = sum(ch.isalnum() for ch in text)
     digits = sum(ch.isdigit() for ch in text)
+    # Light text on a coloured banner OCRs at very low confidence yet is real: a long unbroken letter run
+    # ("Applicablelseries") is not speckle, whereas speckle yields short fragments.
+    if conf >= 15.0 and _LONG_WORD_RE.search(text):
+        return False
     if conf < _OCR_HARD_FLOOR:
         # Genuine multi-digit dimensions occasionally OCR at low confidence; keep those.
         return not (digits >= 2 and conf >= 15.0)
