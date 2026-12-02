@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
+from span_quality import searchable_untouched, untranslated_hints
 
 
 def _read_ttf_cmap(font_path: Path) -> frozenset[int]:
@@ -824,6 +825,35 @@ def _inherit_group_style(ref_spans: list[dict[str, Any]]) -> dict[str, Any]:
 _MAX_GROUP_SPREAD_RATIO = 6.0
 # A manual `box` claims every source span it covers by at least this fraction of the span's own area.
 _BOX_CLAIM_COVERAGE = 0.5
+# Share of ink-like pixels (outside the item's own spans) above which a flat fill would damage a picture.
+_FOREIGN_INK_RATIO = 0.03
+# Two drawn texts collide when their ink rectangles overlap by this share of the smaller one.
+_INK_COLLISION_SHARE = 0.2
+
+
+def _foreign_ink_ratio(
+    orig_arr: np.ndarray,
+    box: tuple[int, int, int, int],
+    owned_boxes: list[list[int]],
+    bg_rgb: tuple[int, int, int],
+    pad: int = 3,
+) -> float:
+    """Share of non-background pixels inside `box` that lie outside `owned_boxes` (grown by `pad`)."""
+    x1, y1, x2, y2 = box
+    h_img, w_img = orig_arr.shape[:2]
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w_img, x2), min(h_img, y2)
+    if x2 <= x1 or y2 <= y1:
+        return 0.0
+    owned = np.zeros((y2 - y1, x2 - x1), dtype=bool)
+    for bx1, by1, bx2, by2 in owned_boxes:
+        owned[max(0, by1 - pad - y1) : max(0, by2 + pad - y1), max(0, bx1 - pad - x1) : max(0, bx2 + pad - x1)] = True
+    outside = ~owned
+    area = int(outside.sum())
+    if area < 300:
+        return 0.0
+    patch = orig_arr[y1:y2, x1:x2, :].astype(np.int16)
+    dist = np.abs(patch - np.array(bg_rgb, dtype=np.int16)).sum(axis=2)
+    return float(((dist > 90) & outside).sum()) / float(area)
 
 
 def _group_spread_ratio(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> float:
@@ -846,17 +876,6 @@ def _box_coverage(span_box: list[int] | tuple[int, int, int, int], cover: tuple[
         return 0.0
     area = max(1, (span_box[2] - span_box[0]) * (span_box[3] - span_box[1]))
     return ((ix1 - ix0) * (iy1 - iy0)) / float(area)
-
-
-def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
-    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
-    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
-    if ix1 <= ix0 or iy1 <= iy0:
-        return 0.0
-    inter = (ix1 - ix0) * (iy1 - iy0)
-    aa = max(1, (a[2] - a[0]) * (a[3] - a[1]))
-    ab = max(1, (b[2] - b[0]) * (b[3] - b[1]))
-    return inter / float(aa + ab - inter)
 
 
 def render_page(
@@ -1090,6 +1109,12 @@ def render_page(
                     final_box = (ex1, ey1, ex2, ey2)
 
         eff_mode = det_mode if it["bg_mode"] == "auto" else it["bg_mode"]
+        # Never flat-fill over a picture: if the area outside the item's own source spans holds real ink (figure,
+        # photo, CAD strokes), erase only text-coloured strokes instead of painting the whole box.
+        if it["bg_mode"] == "auto" and eff_mode == "solid" and it["span_ids"]:
+            owned = [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id]
+            if _foreign_ink_ratio(orig_arr, final_box, owned, bg_rgb) > _FOREIGN_INK_RATIO:
+                eff_mode = "stroke_mask"
         # Re-sample gradient endpoints on final_box when a horizontal/vertical banner expanded wider than base_box
         if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
             _, bg_rgb, bot_rgb, _ = _sample_ring_and_mode(orig_arr, final_box, fg_rgb, clip_bounds=sample_clip)
@@ -1104,16 +1129,6 @@ def render_page(
             "bot_rgb": bot_rgb,
             "fg_rgb": fg_rgb,
         })
-
-    # Check box collisions among expanded items
-    for i in range(len(prepared_draw)):
-        for j in range(i + 1, len(prepared_draw)):
-            iou = _box_iou(prepared_draw[i]["box"], prepared_draw[j]["box"])
-            if iou >= 0.08:
-                warnings.append(
-                    f"WARNING: page {page_no} item {prepared_draw[i]['id']} & {prepared_draw[j]['id']} "
-                    f"(BOX_COLLISION): expanded boxes overlap (IoU={iou:.2f})"
-                )
 
     # Step 3: Erase all original text boxes on working pixel array
     for it in prepared_draw:
@@ -1205,6 +1220,7 @@ def render_page(
     canvas = Image.fromarray(arr)
     draw = ImageDraw.Draw(canvas)
     layout_records: list[dict[str, Any]] = []
+    ink_rects: list[tuple[str, tuple[float, float, float, float]]] = []
 
     for it in fitted_items:
         x1, y1, x2, y2 = it["box"]
@@ -1247,6 +1263,7 @@ def render_page(
         )
 
         if rot == 0:
+            ink_x0, ink_x1 = float(x2), float(x1)
             for li, ln in enumerate(lines):
                 lw = fonts.measure_line(ln, fam, it["bold"], chosen_sz)
                 if it["align"] == "center":
@@ -1255,7 +1272,12 @@ def render_page(
                     lx = x1 + max(0.0, bw - lw)
                 else:
                     lx = float(x1)
+                if ln.strip():
+                    ink_x0, ink_x1 = min(ink_x0, lx), max(ink_x1, lx + lw)
                 fonts.draw_line(draw, (lx, draw_y_origin + start_y + li * line_h), ln, fam, it["bold"], chosen_sz, it["fg_rgb"])
+            if ink_x1 > ink_x0:
+                ink_top = draw_y_origin + start_y
+                ink_rects.append((it["id"], (ink_x0, ink_top, ink_x1, ink_top + len(lines) * line_h)))
         else:
             tmp = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
             tdraw = ImageDraw.Draw(tmp)
@@ -1284,12 +1306,38 @@ def render_page(
             "bg_rgb": list(it["bg_rgb"]),
         })
 
-    # Record untouched original spans as well so pdf_builder can embed searchable text for codes/numbers too
+    # Judge collisions on the text actually drawn (not on the expanded erase boxes, which legitimately touch).
+    for i in range(len(ink_rects)):
+        for j in range(i + 1, len(ink_rects)):
+            id_a, a = ink_rects[i]
+            id_b, b = ink_rects[j]
+            ix = min(a[2], b[2]) - max(a[0], b[0])
+            iy = min(a[3], b[3]) - max(a[1], b[1])
+            if ix <= 0 or iy <= 0:
+                continue
+            smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+            share = (ix * iy) / max(1.0, smaller)
+            if share >= _INK_COLLISION_SHARE:
+                warnings.append(
+                    f"WARNING: page {page_no} item {id_a} & {id_b} (BOX_COLLISION): "
+                    f"translated texts overlap ({share:.0%} of the smaller one)"
+                )
+
+    # Source spans left untouched: embed the clean ones as searchable text (no OCR speckle / stacked duplicates)
+    # and flag those that still carry English words, so forgotten labels do not slip through.
+    untouched_spans = [sp for sid, sp in spans_by_id.items() if sid not in claimed_span_ids]
+    clean_untouched = searchable_untouched(untouched_spans)
     untouched_records = [
-        {"id": sid, "box": sp["box"], "text": sp["text"], "rotate": (sp.get("style") or {}).get("rotate", 0)}
-        for sid, sp in spans_by_id.items()
-        if sid not in claimed_span_ids
+        {"id": sp["id"], "box": sp["box"], "text": sp["text"], "rotate": (sp.get("style") or {}).get("rotate", 0)}
+        for sp in clean_untouched
     ]
+    hint_pairs, hint_total = untranslated_hints(untouched_spans)
+    if hint_total:
+        shown = " | ".join(f"{sid} {txt[:40]!r}" for sid, txt in hint_pairs)
+        more = f" (+{hint_total - len(hint_pairs)} more)" if hint_total > len(hint_pairs) else ""
+        warnings.append(
+            f"WARNING: page {page_no} (UNTRANSLATED_HINT): {hint_total} source span(s) still hold English words: {shown}{more}"
+        )
 
     out_png = rendered_dir / f"{tag}.png"
     canvas.save(str(out_png))

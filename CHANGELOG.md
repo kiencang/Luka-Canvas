@@ -3,6 +3,15 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+### Added
+- **`UNTRANSLATED_HINT`:** sau khi render, mỗi trang có cảnh báo liệt kê các vùng chữ gốc chưa dịch nhưng còn từ tiếng Anh thật (từ ≥3 chữ cái có chữ thường, không phải mã/số liệu/URL; OCR phải đạt độ tin cậy ≥70). Giúp phát hiện nhãn bị bỏ sót.
+- `span_quality.py` (mới): bộ lọc chất lượng vùng chữ nguồn dùng chung cho lớp chữ ẩn và cảnh báo.
+
+### Changed
+- **Lớp chữ ẩn sạch hơn:** không còn ghi lại chữ rác OCR trên hình vẽ (độ tin cậy thấp, quá ngắn hoặc ít chữ-số) và các vùng chữ trùng lặp chồng đúng vị trí; số liệu/kích thước nhiều chữ số vẫn được giữ.
+- **`BOX_COLLISION` chỉ báo khi chữ dịch thật sự chồng nhau** (≥20% diện tích của khung nhỏ hơn, tính theo vùng chữ đã vẽ) thay vì theo IoU của khung xóa mở rộng, vốn báo giả cho các dòng xếp liền nhau.
+- **Không tô phẳng đè lên hình:** khi chế độ nền `auto` chọn tô phẳng nhưng vùng ngoài các vùng chữ của mục có nét ảnh/hình vẽ (≥3% điểm ảnh khác màu nền), công cụ tự chuyển sang `stroke_mask` (chỉ xóa nét có màu chữ).
+
 ### Fixed
 - **Trang có thuộc tính `/Rotate` (catalog khổ ngang, trang in ghép đôi) không còn bị đặt chữ và xóa nền sai chỗ:**
   - `prepare_engine.py` / `layout_barriers.py`: PyMuPDF trả tọa độ chữ và nét vẽ theo hệ chưa xoay trong khi ảnh trang đã xoay, nên khung chữ nằm ngoài ảnh (`OUT_OF_BOUNDS`) và công cụ xóa nhầm chữ gốc. Nay mọi khung chữ, hướng chữ (`rotate`) và đường kẻ bảng được quy về hệ hiển thị bằng `page.rotation_matrix`.

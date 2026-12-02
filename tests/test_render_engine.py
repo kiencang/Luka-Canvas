@@ -67,14 +67,16 @@ class TestRenderEngine(unittest.TestCase):
         # Blue CAD line remains intact (blue channel stays much higher than red channel)
         self.assertGreater(int(arr[61, 120, 2]) - int(arr[61, 120, 0]), 100)
 
-    def _render_with(self, spans: list[dict], items: list[dict]) -> tuple[dict, dict]:
+    def _render_with(
+        self, spans: list[dict], items: list[dict], figure: tuple[int, int, int, int] = (300, 150, 500, 350)
+    ) -> tuple[dict, dict]:
         with tempfile.TemporaryDirectory(prefix="luka_rend_p0_") as td:
             work = Path(td) / "work"
             (work / "pages").mkdir(parents=True)
             (work / "translations").mkdir(parents=True)
             im = Image.new("RGB", (800, 500), (255, 255, 255))
             # A "figure" in the middle that must survive scattered-group mistakes
-            ImageDraw.Draw(im).rectangle([300, 150, 500, 350], fill=(30, 90, 160))
+            ImageDraw.Draw(im).rectangle(list(figure), fill=(30, 90, 160))
             im.save(work / "pages" / "page_0001.png")
             (work / "pages" / "page_0001_barriers.json").write_text(json.dumps({"h_lines": [], "v_lines": []}))
             (work / "pages" / "page_0001_spans.json").write_text(
@@ -86,7 +88,7 @@ class TestRenderEngine(unittest.TestCase):
             res = render_page(1, work, self.fonts)
             layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
             arr = np.array(Image.open(res["out_png"]).convert("RGB"))
-            res["figure_pixel"] = arr[250, 400].tolist()
+            res["figure_pixel"] = arr[(figure[1] + figure[3]) // 2, (figure[0] + figure[2]) // 2].tolist()
             return res, layout
 
     @staticmethod
@@ -127,6 +129,53 @@ class TestRenderEngine(unittest.TestCase):
         res, layout = self._render_with(spans, [{"id": "T1", "box": [10, 15, 150, 48], "text": "Áp suất làm việc (MPa)"}])
         self.assertEqual(res["errors"], [])
         self.assertEqual([u["id"] for u in layout["untouched"]], ["S2"], "covered source span must not be re-embedded")
+
+    def test_untouched_english_is_hinted_and_ocr_noise_stays_out_of_layout(self) -> None:
+        spans = [
+            {"id": "S1", "box": [20, 20, 140, 42], "text": "Operating pressure", "style": self._style(), "source": "native"},
+            {"id": "S2", "box": [600, 400, 700, 422], "text": "Forgotten label", "style": self._style(), "source": "native"},
+            {"id": "S3", "box": [600, 300, 640, 320], "text": "a9", "conf": 12.0, "source": "ocr", "style": self._style()},
+        ]
+        res, layout = self._render_with(spans, [{"id": "T1", "span_ids": ["S1"], "text": "Áp suất làm việc"}])
+        hints = [w for w in res["warnings"] if "UNTRANSLATED_HINT" in w]
+        self.assertEqual(len(hints), 1, res["warnings"])
+        self.assertIn("S2", hints[0])
+        self.assertNotIn("S3", hints[0])
+        self.assertEqual([u["id"] for u in layout["untouched"]], ["S2"])
+
+    def test_adjacent_stacked_lines_do_not_trigger_box_collision(self) -> None:
+        spans = [
+            {"id": f"S{i}", "box": [20, 20 + i * 24, 220, 42 + i * 24], "text": f"label {i}", "style": self._style(), "source": "native"}
+            for i in range(6)
+        ]
+        items = [{"id": f"T{i}", "span_ids": [f"S{i}"], "text": f"Nhãn số {i}"} for i in range(6)]
+        res, _ = self._render_with(spans, items)
+        self.assertFalse(any("BOX_COLLISION" in w for w in res["warnings"]), res["warnings"])
+
+    def test_overlapping_translated_texts_still_warn(self) -> None:
+        spans = [
+            {"id": "S1", "box": [20, 20, 220, 42], "text": "first", "style": self._style(), "source": "native"},
+            {"id": "S2", "box": [20, 24, 220, 46], "text": "second", "style": self._style(), "source": "native"},
+        ]
+        items = [{"id": "T1", "span_ids": ["S1"], "text": "Một"}, {"id": "T2", "span_ids": ["S2"], "text": "Hai"}]
+        res, _ = self._render_with(spans, items)
+        self.assertTrue(any("BOX_COLLISION" in w for w in res["warnings"]), res["warnings"])
+
+    def test_flat_fill_is_downgraded_to_stroke_mask_when_a_picture_sits_in_the_box(self) -> None:
+        # Two labels of one item on the same row with a coloured figure between them: the item's box covers the figure.
+        spans = [
+            {"id": "S1", "box": [250, 200, 300, 222], "text": "left", "style": self._style(), "source": "native"},
+            {"id": "S2", "box": [500, 200, 550, 222], "text": "right", "style": self._style(), "source": "native"},
+        ]
+        res, layout = self._render_with(
+            spans,
+            [{"id": "T1", "span_ids": ["S1", "S2"], "text": "Trái phải", "expand": False}],
+            figure=(330, 204, 470, 218),
+        )
+        self.assertEqual(res["errors"], [])
+        rec = layout["translated"][0]
+        self.assertEqual(rec["bg_mode_used"], "stroke_mask")
+        self.assertEqual(res["figure_pixel"], [30, 90, 160], "picture between the labels must survive")
 
     def test_render_page_table_cell_snap_nfc_rotation_and_qa_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rend_test_") as td:
