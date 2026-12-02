@@ -7,7 +7,12 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 - **`UNTRANSLATED_HINT`:** sau khi render, mỗi trang có cảnh báo liệt kê các vùng chữ gốc chưa dịch nhưng còn từ tiếng Anh thật (từ ≥3 chữ cái có chữ thường, không phải mã/số liệu/URL; OCR phải đạt độ tin cậy ≥70). Giúp phát hiện nhãn bị bỏ sót.
 - `span_quality.py` (mới): bộ lọc chất lượng vùng chữ nguồn dùng chung cho lớp chữ ẩn và cảnh báo.
 
+- `dev/layout_metrics.py` (mới, dành cho phát triển): chạy lại render cho các thư mục `work\` thử nghiệm và ghi chỉ số kiểu chữ (số mục co nhỏ, độ chênh cỡ chữ trong cùng nhóm, nhóm trộn font thường/hẹp, số cảnh báo theo loại) cùng bản sao ảnh xem trước để so sánh trước/sau khi sửa công cụ.
+
 ### Changed
+- **Chữ trong nhãn đơn dòng không còn co nhỏ khi bên cạnh còn chỗ trống:** khi bản dịch phải thu nhỏ, đổi sang font hẹp hoặc tràn, công cụ mở rộng khung sang ngang (tối đa 700px ở 250 DPI) vào vùng nền thật sự trống rồi mới chọn cỡ chữ; dừng trước nét ảnh, đường kẻ và vùng chữ lân cận. Không áp dụng cho ô bảng và chữ nhiều dòng.
+- **Cỡ chữ và font đồng đều hơn trong cùng cột/danh sách:** việc khóa chung `(font, cỡ chữ)` cho các mục anh em nay áp dụng cả với mục đặt `size` trong JSON (xem `size` là mức trần chung) và cho các nhãn đơn dòng xếp thành một cột (cùng mép, cùng cỡ gốc). Bỏ qua nhóm nếu cỡ chung thấp hơn `min_size` của một thành viên, tránh sinh `TINY_FONT`.
+  - Đo trên 19 trang thử: mục co nhỏ dưới 80% cỡ gốc giảm 8 → 2, độ chênh cỡ chữ trong nhóm 0.119 → 0.073, nhóm trộn font 20 → 13, `TINY_FONT` 5 → 0.
 - **Lớp chữ ẩn sạch hơn:** không còn ghi lại chữ rác OCR trên hình vẽ (độ tin cậy thấp, quá ngắn hoặc ít chữ-số) và các vùng chữ trùng lặp chồng đúng vị trí; số liệu/kích thước nhiều chữ số vẫn được giữ.
 - **`BOX_COLLISION` chỉ báo khi chữ dịch thật sự chồng nhau** (≥20% diện tích của khung nhỏ hơn, tính theo vùng chữ đã vẽ) thay vì theo IoU của khung xóa mở rộng, vốn báo giả cho các dòng xếp liền nhau.
 - **Không tô phẳng đè lên hình:** khi chế độ nền `auto` chọn tô phẳng nhưng vùng ngoài các vùng chữ của mục có nét ảnh/hình vẽ (≥3% điểm ảnh khác màu nền), công cụ tự chuyển sang `stroke_mask` (chỉ xóa nét có màu chữ).

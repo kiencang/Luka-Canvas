@@ -673,13 +673,13 @@ def _harmonize_sibling_groups(
 
     for i in range(n):
         a = fitted[i]
-        if a["overflowed"] or a["explicit_size"]:
+        if a["overflowed"]:
             continue
         ax1, ay1, ax2, ay2 = a["box"]
         abw, abh = max(1, ax2 - ax1), max(1, ay2 - ay1)
         for j in range(i + 1, n):
             b = fitted[j]
-            if b["overflowed"] or b["explicit_size"]:
+            if b["overflowed"]:
                 continue
             if (
                 a["bold"] != b["bold"]
@@ -688,7 +688,10 @@ def _harmonize_sibling_groups(
                 or a["in_cell"] != b["in_cell"]
             ):
                 continue
-            if not a["in_cell"] and abs(a["max_sz"] - b["max_sz"]) > 3:
+            # A size written in the translation JSON is a cap; siblings only merge when they share a similar cap.
+            if a["explicit_size"] != b["explicit_size"]:
+                continue
+            if (not a["in_cell"] or a["explicit_size"]) and abs(a["max_sz"] - b["max_sz"]) > 3:
                 continue
             if a["in_cell"] and abs(a["chosen_sz"] - b["chosen_sz"]) > 5:
                 continue
@@ -708,12 +711,22 @@ def _harmonize_sibling_groups(
                 # Sibling centered bold pill/callout headings of similar height
                 if abs(abh - bbh) <= 12:
                     same_group = True
+            elif (
+                a["align"] in ("left", "right")
+                and not a["is_multiline"]
+                and not b["is_multiline"]
+                and abs(a["max_sz"] - b["max_sz"]) <= 3
+            ):
+                # Single-line labels stacked in one column (bullet-less lists, spec rows, legends): same edge, same size
+                edge_a, edge_b = (ax1, bx1) if a["align"] == "left" else (ax2, bx2)
+                if abs(edge_a - edge_b) <= 40 and abs(abh - bbh) <= max(10, int(0.5 * max(abh, bbh))):
+                    same_group = True
             if same_group:
                 _union(i, j)
 
     clusters: dict[int, list[dict[str, Any]]] = {}
     for i, item in enumerate(fitted):
-        if item["overflowed"] or item["explicit_size"]:
+        if item["overflowed"]:
             continue
         clusters.setdefault(_find(i), []).append(item)
 
@@ -730,6 +743,9 @@ def _harmonize_sibling_groups(
 
         # Prefer uniform normal if every item fits within 1px of target_sz; else uniform condensed if mixed
         target_sz = min(sizes)
+        # Never trade a readable member for uniformity: skip when the common size would breach a member's minimum.
+        if target_sz < max(g["min_sz"] for g in grp):
+            continue
         cond_votes = sum(1 for g in grp if g["fam"] == "condensed")
         target_fam = "condensed" if cond_votes >= max(1, len(grp) // 3) else "normal"
 
@@ -829,6 +845,8 @@ _BOX_CLAIM_COVERAGE = 0.5
 _FOREIGN_INK_RATIO = 0.03
 # Two drawn texts collide when their ink rectangles overlap by this share of the smaller one.
 _INK_COLLISION_SHARE = 0.2
+# Furthest a label may grow sideways (px at 250 DPI) when its translation would otherwise have to shrink.
+_WIDE_PAD_X = 700
 
 
 def _foreign_ink_ratio(
@@ -1119,8 +1137,14 @@ def render_page(
         if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
             _, bg_rgb, bot_rgb, _ = _sample_ring_and_mode(orig_arr, final_box, fg_rgb, clip_bounds=sample_clip)
 
+        # Remember how to widen this box later, but only for free-floating horizontal labels (not table cells).
+        wide_args = None
+        if it["expand"] is not False and snapped_cell is None and it["rotate"] == 0:
+            wide_args = {"other_boxes": other_boxes, "bg_lum": bg_lum, "bg_rgb": bg_rgb}
+
         prepared_draw.append({
             **it,
+            "wide_args": wide_args,
             "box": final_box,
             "in_cell": snapped_cell is not None,
             "clip_bounds": sample_clip,
@@ -1188,6 +1212,54 @@ def render_page(
             orig_pitch=it["orig_pitch"],
             in_cell=it["in_cell"],
         )
+
+        # Demand-driven widening: Vietnamese is longer than the English it replaces. When a single-line label had to
+        # shrink, switch to the condensed face or overflow, grow its box sideways into genuinely free background
+        # (stopping at ink, rules and neighbours) and refit before accepting the smaller text.
+        if (
+            it["wide_args"] is not None
+            and not is_multiline
+            and rot == 0
+            and not it["in_cell"]
+            and (overflowed or chosen_sz < max_sz - 1 or fam == "condensed")
+        ):
+            wa = it["wide_args"]
+            wide = safe_expand_box(
+                it["base_box"],
+                wa["other_boxes"],
+                h_lines,
+                v_lines,
+                (w_img, h_img),
+                img_gray=img_gray,
+                bg_lum=wa["bg_lum"],
+                img_rgb=orig_arr,
+                bg_rgb=wa["bg_rgb"],
+                max_pad_x=_WIDE_PAD_X,
+                max_pad_y=0,
+                border_margin=3,
+                neighbor_margin=4,
+            )
+            bx1, by1, bx2, by2 = it["box"]
+            if it["align"] == "right":
+                nx1, nx2 = min(bx1, wide[0]), bx2
+            elif it["align"] == "center":
+                grow = min(bx1 - wide[0], wide[2] - bx2)
+                nx1, nx2 = bx1 - max(0, grow), bx2 + max(0, grow)
+            else:
+                nx1, nx2 = bx1, max(bx2, wide[2])
+            if nx2 - nx1 > bw + 6:
+                r_fam, r_sz, r_lines, r_ov, r_ovpx = _layout_fit(
+                    it["text"], fonts, it["bold"], nx2 - nx1, th,
+                    max_size=max_sz, min_size=min_sz, hard_floor=hard_floor, multiline=False,
+                    orig_pitch=it["orig_pitch"], in_cell=False,
+                )
+                better = (overflowed and not r_ov) or (
+                    not r_ov and (r_sz > chosen_sz or (r_sz == chosen_sz and fam == "condensed" and r_fam == "normal"))
+                )
+                if better:
+                    fam, chosen_sz, lines, overflowed, ov_px = r_fam, r_sz, r_lines, r_ov, r_ovpx
+                    it = {**it, "box": (nx1, by1, nx2, by2)}
+                    tw = nx2 - nx1
 
         # For rotated text painted into a clipped off-screen buffer, guarantee 0 clipping of Vietnamese diacritics
         if rot != 0 and len(lines) == 1 and lines[0]:

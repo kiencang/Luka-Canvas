@@ -177,6 +177,55 @@ class TestRenderEngine(unittest.TestCase):
         self.assertEqual(rec["bg_mode_used"], "stroke_mask")
         self.assertEqual(res["figure_pixel"], [30, 90, 160], "picture between the labels must survive")
 
+    def _render_labels(self, items: list[dict], spans: list[dict], wall_x: int | None = None) -> dict:
+        """Render on a blank 900x400 canvas, optionally with a dark vertical wall at `wall_x`; return the layout."""
+        with tempfile.TemporaryDirectory(prefix="luka_rend_w2_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+            im = Image.new("RGB", (900, 400), (255, 255, 255))
+            if wall_x is not None:
+                ImageDraw.Draw(im).rectangle([wall_x, 0, wall_x + 3, 399], fill=(20, 20, 20))
+            im.save(work / "pages" / "page_0001.png")
+            (work / "pages" / "page_0001_barriers.json").write_text(json.dumps({"h_lines": [], "v_lines": []}))
+            (work / "pages" / "page_0001_spans.json").write_text(
+                json.dumps({"page": 1, "width_px": 900, "height_px": 400, "spans": spans}), encoding="utf-8"
+            )
+            (work / "translations" / "page_0001.json").write_text(
+                json.dumps({"page": 1, "items": items}, ensure_ascii=False), encoding="utf-8"
+            )
+            render_page(1, work, self.fonts)
+            return json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
+
+    def test_short_label_grows_sideways_into_free_space_instead_of_shrinking(self) -> None:
+        spans = [{"id": "S1", "box": [40, 100, 140, 124], "text": "Cap", "source": "native", "style": self._style()}]
+        long_vi = "Nắp cuối dùng cho ổ đỡ hoặc mặt bích"
+        layout = self._render_labels([{"id": "T1", "span_ids": ["S1"], "text": long_vi}], spans)
+        rec = layout["translated"][0]
+        self.assertGreater(rec["box"][2] - rec["box"][0], 250, "box must widen into the empty page area")
+        self.assertGreaterEqual(rec["size_px"], 18, "text must keep its original 18px size")
+
+    def test_widening_stops_at_foreign_ink(self) -> None:
+        spans = [{"id": "S1", "box": [40, 100, 140, 124], "text": "Cap", "source": "native", "style": self._style()}]
+        long_vi = "Nắp cuối dùng cho ổ đỡ hoặc mặt bích"
+        layout = self._render_labels([{"id": "T1", "span_ids": ["S1"], "text": long_vi}], spans, wall_x=330)
+        rec = layout["translated"][0]
+        self.assertLess(rec["box"][2], 330, "widened box must not cross the wall")
+
+    def test_column_of_labels_shares_one_size_and_face(self) -> None:
+        texts = ["Dòng ngắn", "Dòng dài vừa đủ nhé", "Vừa phải", "Rất ngắn", "Thêm một dòng"]
+        spans = [
+            {"id": f"S{i}", "box": [40, 40 + i * 50, 200, 64 + i * 50], "text": f"label {i}", "source": "native", "style": self._style()}
+            for i in range(len(texts))
+        ]
+        items = [{"id": f"T{i}", "span_ids": [f"S{i}"], "text": t} for i, t in enumerate(texts)]
+        # A wall just right of the column forbids widening, so every item must fit the same narrow box
+        layout = self._render_labels(items, spans, wall_x=215)
+        sizes = {r["size_px"] for r in layout["translated"]}
+        fams = {r["font_family"] for r in layout["translated"]}
+        self.assertEqual(len(sizes), 1, sizes)
+        self.assertEqual(len(fams), 1, fams)
+
     def test_render_page_table_cell_snap_nfc_rotation_and_qa_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rend_test_") as td:
             work = Path(td) / "work"
