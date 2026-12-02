@@ -32,10 +32,22 @@ def is_noise_span(sp: dict[str, Any]) -> bool:
     if conf is None:
         return False
     text = _norm(sp.get("text", ""))
-    if not text:
+    if not text or "�" in text:
         return True
     alnum = sum(ch.isalnum() for ch in text)
     digits = sum(ch.isdigit() for ch in text)
+    if alnum == 0:
+        return True  # bare punctuation / rule fragments ("|", "{", "/ |")
+    box = sp.get("box") or (0, 0, 0, 0)
+    width, height = max(1, box[2] - box[0]), max(1, box[3] - box[1])
+    if digits == 0 and len(text) <= 3:
+        # A lone letter or two-three letters is rarely real unless OCR is very sure and the box is sane.
+        if conf < 90.0 or width < 0.6 * height or width / len(text) > 60.0:
+            return True
+    if digits == 0 and conf < 75.0 and all(len(tok) <= 3 for tok in text.split()):
+        return True  # fragments such as "of yd", "ANY NY"
+    if alnum == 1 and digits == 1 and conf < 70.0:
+        return True  # a lone low-confidence digit
     # Light text on a coloured banner OCRs at very low confidence yet is real: a long unbroken letter run
     # ("Applicablelseries") is not speckle, whereas speckle yields short fragments.
     if conf >= 15.0 and _LONG_WORD_RE.search(text):

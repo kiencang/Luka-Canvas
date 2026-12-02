@@ -42,6 +42,31 @@ class TestSpanQuality(unittest.TestCase):
         # Native spans carry no confidence and are never treated as OCR noise
         self.assertFalse(is_noise_span(_sp("S4", "aC", source="native")))
 
+    def test_short_fragments_and_bare_symbols_are_noise_even_at_moderate_confidence(self) -> None:
+        # Real examples left in the searchable layer of scanned parts manuals before this rule
+        for sid, text, conf, box in (
+            ("S1", "S", 78.8, (0, 0, 17, 14)),
+            ("S2", "le", 93.4, (0, 0, 16, 36)),  # tall narrow box
+            ("S3", "ES", 75.0, (0, 0, 18, 6)),
+            ("S4", "of yd", 58.3, (0, 0, 123, 64)),
+            ("S5", "|", 94.2, (0, 0, 17, 50)),
+            ("S6", "{", 87.6, (0, 0, 2, 17)),
+            ("S7", "�", 86.5, (0, 0, 33, 37)),
+            ("S8", "HE", 80.0, (0, 0, 508, 257)),  # oversized box for two letters
+            ("S9", "7", 43.9, (0, 0, 17, 16)),
+        ):
+            self.assertTrue(is_noise_span(_sp(sid, text, box, source="ocr", conf=conf)), (text, conf))
+
+    def test_callout_numbers_and_real_words_survive_the_stricter_rule(self) -> None:
+        for sid, text, conf, box in (
+            ("S1", "19", 96.2, (0, 0, 32, 21)),
+            ("S2", "47", 57.5, (0, 0, 24, 17)),
+            ("S3", "FIGURE", 94.4, (0, 0, 106, 21)),
+            ("S4", "ALTERNATOR", 95.5, (0, 0, 182, 21)),
+            ("S5", "SECTION II", 77.0, (0, 0, 172, 26)),
+        ):
+            self.assertFalse(is_noise_span(_sp(sid, text, box, source="ocr", conf=conf)), text)
+
     def test_searchable_layer_drops_noise_and_stacked_duplicates(self) -> None:
         spans = [
             _sp("S1", "Pull side", (10, 10, 110, 30)),

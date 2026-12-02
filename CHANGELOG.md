@@ -20,6 +20,11 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 - **`BOX_COLLISION` chỉ báo khi chữ dịch thật sự chồng nhau** (≥20% diện tích của khung nhỏ hơn, tính theo vùng chữ đã vẽ) thay vì theo IoU của khung xóa mở rộng, vốn báo giả cho các dòng xếp liền nhau.
 - **Không tô phẳng đè lên hình:** khi chế độ nền `auto` chọn tô phẳng nhưng vùng ngoài các vùng chữ của mục có nét ảnh/hình vẽ (≥3% điểm ảnh khác màu nền), công cụ tự chuyển sang `stroke_mask` (chỉ xóa nét có màu chữ).
 
+- **Lớp chữ ẩn không còn ký tự rỗng/rác khi sao chép hoặc tìm kiếm:**
+  - `pdf_builder.py`: ký tự điều khiển và ký tự mà font lớp ẩn (Noto Sans) không mã hóa được (ký hiệu Wingdings/Symbol ở vùng private-use như gạch đầu dòng ``) trước đây thành NUL (`\x00`) khi trích chữ; nay thay bằng khoảng trắng (`－`→`-`, `・`→`·`, `≥`→`>=`, `≤`→`<=`).
+  - `prepare_engine.py`: chữ trích từ PDF điện tử loại bỏ ký tự điều khiển (dấu thin-space) ngay từ đầu, nên `ai.txt` và cảnh báo không còn chứa `\x03`.
+  - `span_quality.py`: bộ lọc chữ rác OCR chặt hơn — bỏ dấu câu trơ (`|`, `{`, `/ |`), ký tự thay thế `�`, 1–3 chữ cái đơn lẻ (độ tin cậy <90 hoặc hộp quá cao-hẹp/quá to), mảnh toàn từ ngắn có độ tin cậy <75 (`of yd`) và chữ số đơn lẻ có độ tin cậy <70. Số chú thích, từ thật (`FIGURE`, `ALTERNATOR`) vẫn giữ. Trên trang scan sổ tay quân sự, lớp chữ ẩn từ 64 → 39 vùng chỉ còn số chú thích và tham chiếu.
+
 ### Fixed
 - **Trang có thuộc tính `/Rotate` (catalog khổ ngang, trang in ghép đôi) không còn bị đặt chữ và xóa nền sai chỗ:**
   - `prepare_engine.py` / `layout_barriers.py`: PyMuPDF trả tọa độ chữ và nét vẽ theo hệ chưa xoay trong khi ảnh trang đã xoay, nên khung chữ nằm ngoài ảnh (`OUT_OF_BOUNDS`) và công cụ xóa nhầm chữ gốc. Nay mọi khung chữ, hướng chữ (`rotate`) và đường kẻ bảng được quy về hệ hiển thị bằng `page.rotation_matrix`.

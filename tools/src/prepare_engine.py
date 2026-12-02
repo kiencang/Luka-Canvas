@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_rati
 from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe_out_directory
 
 # Per-document artifacts inside work\ that must never leak from one source PDF into another
+_CTRL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _DOC_ARTIFACT_SUBDIRS = ("pages", "previews", "translations", "rendered", "rendered_previews")
 _DOC_ARTIFACT_FILES = ("manifest.json", "document_overview.txt", "glossary.md")
 
@@ -112,7 +114,8 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
             parts = [s for s in line.get("spans", []) if (s.get("text") or "").strip()]
             if not parts:
                 continue
-            txt = " ".join(s["text"].strip() for s in parts).strip()
+            # Source text layers sometimes carry control characters (thin-space markers); keep them out of spans.
+            txt = " ".join(_CTRL_CHARS.sub(" ", " ".join(s["text"].strip() for s in parts)).split())
             if not txt:
                 continue
             ux0 = min(s["bbox"][0] for s in parts)

@@ -19,9 +19,9 @@ SRC_DIR = REPO_ROOT / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from pdf_builder import build_pdf  # noqa: E402
+from pdf_builder import _hidden_text_clean, _insert_invisible_text_layer, build_pdf  # noqa: E402
 from prepare_engine import prepare_pdf  # noqa: E402
-from render_engine import FontRegistry, find_fonts_dir, render_page  # noqa: E402
+from render_engine import FontRegistry, _read_ttf_cmap, find_fonts_dir, render_page  # noqa: E402
 
 
 class TestPdfBuilder(unittest.TestCase):
@@ -203,6 +203,32 @@ class TestPdfBuilder(unittest.TestCase):
                 res = build_pdf(work, root / "out" / "A_visual_vi.pdf", fonts_dir=self.fonts_dir)
             self.assertEqual(res["rendered_pages"], 0)
             self.assertIn("page 2 rendered image does not match", err.getvalue())
+
+    def test_hidden_text_never_embeds_glyphs_the_font_cannot_encode(self) -> None:
+        cmap = _read_ttf_cmap(find_fonts_dir(REPO_ROOT) / "NotoSans-Regular.ttf")
+        raw = " Điều\x00khoản － 5 ≥ 3\nDòng hai"
+        cleaned = _hidden_text_clean(raw, cmap)
+        self.assertNotIn("\x00", cleaned)
+        self.assertNotIn("", cleaned)
+        self.assertIn("Điều khoản", cleaned)
+        self.assertIn("- 5 >= 3", cleaned)
+        self.assertIn("\nDòng hai", cleaned, "newlines survive so the builder can split lines")
+
+    def test_extracted_pdf_text_has_no_nul_characters_for_symbol_font_spans(self) -> None:
+        doc = pymupdf.open()
+        page = doc.new_page(width=300, height=200)
+        font_path = find_fonts_dir(REPO_ROOT) / "NotoSans-Regular.ttf"
+        layout = {
+            "width_px": 300,
+            "height_px": 200,
+            "translated": [],
+            "untouched": [{"id": "S1", "box": [10, 10, 290, 40], "text": " Điện áp ≥ 12 V", "rotate": 0}],
+        }
+        self.assertEqual(_insert_invisible_text_layer(page, layout, font_path), 1)
+        text = page.get_text()
+        self.assertNotIn("\x00", text)
+        self.assertIn("Điện áp", text)
+        doc.close()
 
 
 if __name__ == "__main__":

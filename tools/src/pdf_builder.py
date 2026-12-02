@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -21,6 +22,7 @@ from output_paths import (
     prepare_sanitized_output_path,
 )
 from path_guards import assert_local_no_unc_path, assert_safe_output_path, validate_clean_dir
+from render_engine import _read_ttf_cmap
 
 
 def _encode_page_image(png_path: Path, jpeg_quality: int = 92) -> bytes:
@@ -39,6 +41,27 @@ def _encode_page_image(png_path: Path, jpeg_quality: int = 92) -> bytes:
         return jpg if len(jpg) < int(0.85 * len(raw_png)) else raw_png
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
+# Lookalikes that the hidden-layer font lacks; anything else it cannot encode becomes a space.
+_HIDDEN_TEXT_SUBST = {"－": "-", "・": "·", "≥": ">=", "≤": "<="}
+
+
+def _hidden_text_clean(text: str, cmap: frozenset[int]) -> str:
+    """Make `text` safe to embed with a font whose character coverage is `cmap`.
+
+    Control characters and glyphs the font cannot encode (private-use symbol fonts such as Wingdings bullets)
+    would otherwise come back as NUL when the PDF text is copied or searched.
+    """
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if ch == "\n" or (code >= 0x20 and code != 0x7F and code in cmap):
+            out.append(ch)
+        else:
+            out.append(_HIDDEN_TEXT_SUBST.get(ch, " "))
+    return "".join(out)
+
+
 def _insert_invisible_text_layer(
     page: pymupdf.Page,
     layout: dict[str, Any],
@@ -52,10 +75,13 @@ def _insert_invisible_text_layer(
 
     fontname = "luka_vi"
     page.insert_font(fontname=fontname, fontfile=str(font_path))
+    cmap = _read_ttf_cmap(font_path)
 
     written = 0
     for rec in layout.get("translated", []) + layout.get("untouched", []):
-        txt = unicodedata.normalize("NFC", str(rec.get("text") or "")).strip()
+        # Keep newlines (line splitting below) but never embed other control characters (NUL, thin-space markers)
+        raw_txt = _CONTROL_CHARS.sub(" ", str(rec.get("text") or ""))
+        txt = _hidden_text_clean(unicodedata.normalize("NFC", raw_txt), cmap).strip()
         if not txt:
             continue
         x1, y1, x2, y2 = rec["box"]
