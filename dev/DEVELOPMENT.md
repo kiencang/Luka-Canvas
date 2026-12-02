@@ -24,6 +24,8 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - Sau mọi thay đổi ở `AGENTS.md`, `CLAUDE.md`, `.agents/**`, `.claude/**` hoặc `tools\*.ps1`, chạy `tests\test_skill_contracts.py` để xác minh đồng bộ tham số, giá trị mặc định, dòng stdout và kích thước SI.
 
 ### Đo hồi quy bố cục (khi sửa `render_engine.py`)
+> **Dữ liệu benchmark lâu dài, kết quả theo từng phiên bản và catalog JIS 14 trang:** xem [BENCHMARKS.md](BENCHMARKS.md) (lưu ở `no-upload-dev\bench\`, không lưu trong `work\`/`output\`). Các lệnh dưới đây dùng thư mục tạm `work	*`; để so với mốc chính thức hãy dùng đường dẫn trong BENCHMARKS.md.
+
 Với bộ tài liệu thử trong `work\t*` (mỗi thư mục đã `prepare` và có `translations\`), lưu số liệu mốc trước khi sửa rồi so lại sau khi **build lại exe**:
 
 ```powershell

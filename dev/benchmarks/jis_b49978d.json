@@ -1,0 +1,145 @@
+{
+ "jis/p1": {
+  "items": 42,
+  "shrunk": 0,
+  "cohort_spread": 0.112,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p2": {
+  "items": 63,
+  "shrunk": 3,
+  "cohort_spread": 0.221,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p3": {
+  "items": 20,
+  "shrunk": 0,
+  "cohort_spread": 0.17,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 1,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p4": {
+  "items": 0,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "OVERFLOW": 1,
+   "TINY_FONT": 2,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p5": {
+  "items": 12,
+  "shrunk": 1,
+  "cohort_spread": 0.254,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 1,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p6": {
+  "items": 27,
+  "shrunk": 0,
+  "cohort_spread": 0.133,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "jis/p7": {
+  "items": 8,
+  "shrunk": 0,
+  "cohort_spread": 0.045,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p8": {
+  "items": 33,
+  "shrunk": 1,
+  "cohort_spread": 0.096,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "jis/p9": {
+  "items": 2,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 1,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p10": {
+  "items": 32,
+  "shrunk": 0,
+  "cohort_spread": 0.015,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 1
+  }
+ },
+ "jis/p11": {
+  "items": 23,
+  "shrunk": 1,
+  "cohort_spread": 0.273,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 1
+  }
+ },
+ "jis/p12": {
+  "items": 1,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p13": {
+  "items": 14,
+  "shrunk": 0,
+  "cohort_spread": 0.091,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "jis/p14": {
+  "items": 8,
+  "shrunk": 0,
+  "cohort_spread": 0.136,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ }
+}

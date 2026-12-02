@@ -1,0 +1,181 @@
+{
+ "t01/p3": {
+  "items": 36,
+  "shrunk": 2,
+  "cohort_spread": 0.214,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t01/p8": {
+  "items": 11,
+  "shrunk": 0,
+  "cohort_spread": 0.143,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t01/p10": {
+  "items": 13,
+  "shrunk": 0,
+  "cohort_spread": 0.143,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p5": {
+  "items": 10,
+  "shrunk": 0,
+  "cohort_spread": 0.114,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p9": {
+  "items": 14,
+  "shrunk": 0,
+  "cohort_spread": 0.2,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p13": {
+  "items": 14,
+  "shrunk": 1,
+  "cohort_spread": 0.0,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t03/p1": {
+  "items": 0,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t04/p6": {
+  "items": 84,
+  "shrunk": 1,
+  "cohort_spread": 0.056,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 5,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t04/p10": {
+  "items": 17,
+  "shrunk": 0,
+  "cohort_spread": 0.071,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t04/p13": {
+  "items": 36,
+  "shrunk": 1,
+  "cohort_spread": 0.053,
+  "family_mix": 3,
+  "warnings": {
+   "errors": 0,
+   "TINY_FONT": 5,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t05/p4": {
+  "items": 28,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t05/p15": {
+  "items": 61,
+  "shrunk": 0,
+  "cohort_spread": 0.016,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t06b/p50": {
+  "items": 7,
+  "shrunk": 0,
+  "cohort_spread": 0.088,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t07/p4": {
+  "items": 55,
+  "shrunk": 1,
+  "cohort_spread": 0.114,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t07/p10": {
+  "items": 15,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t08/p1": {
+  "items": 6,
+  "shrunk": 1,
+  "cohort_spread": 0.214,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t08/p33": {
+  "items": 1,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t09/p17": {
+  "items": 42,
+  "shrunk": 1,
+  "cohort_spread": 0.125,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t11/p344": {
+  "items": 2,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ }
+}

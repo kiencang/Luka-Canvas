@@ -4,6 +4,7 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 ### Added
+- **Benchmark hồi quy theo phiên bản (dành cho phát triển):** `dev/BENCHMARKS.md` là mục lục bộ benchmark (19 trang thử + catalog AirTAC ACQ 14 trang, lưu ở `no-upload-dev\bench\`), kèm bảng kết quả theo commit và số liệu tóm tắt trong `dev/benchmarks/`.
 - **Ánh xạ lặp (`repeat`) cho nhãn xuất hiện nhiều lần:** `repeat_rules.py` (mới) cho phép khai báo một lần `{"chữ gốc": "bản dịch"}` trong tệp trang (khóa `repeat`) hoặc dùng chung nhiều trang trong `work\repeat.json`; công cụ tự sinh mục dịch cho mọi vùng chữ khớp mà không mục `items` nào nhận. Khóa nhiều dòng khớp các dòng xếp chồng trong cùng một ô; giá trị là chuỗi hoặc đối tượng có `text` cùng các thuộc tính mục (`bold`, `align`, `size`...). Mục tường minh luôn thắng; quy tắc dài thử trước; lỗi khai báo báo `INVALID_REPEAT`. Thử trên SureServo trang 15: 20 quy tắc thay cho 49 mục viết tay, ảnh render trùng khớp từng điểm ảnh. `work\repeat.json` cũng được dọn cùng các tệp theo tài liệu khi chuẩn bị một PDF khác, tránh rò quy tắc của tài liệu trước.
 - **`UNTRANSLATED_HINT`:** sau khi render, mỗi trang có cảnh báo liệt kê các vùng chữ gốc chưa dịch nhưng còn từ tiếng Anh thật (từ ≥3 chữ cái có chữ thường, không phải mã/số liệu/URL; OCR phải đạt độ tin cậy ≥70). Giúp phát hiện nhãn bị bỏ sót.
 - `span_quality.py` (mới): bộ lọc chất lượng vùng chữ nguồn dùng chung cho lớp chữ ẩn và cảnh báo.
