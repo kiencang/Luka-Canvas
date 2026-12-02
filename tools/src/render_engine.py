@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
+from repeat_rules import expand_repeat_rules, merge_rules
 from span_quality import searchable_untouched, untranslated_hints
 
 
@@ -1015,9 +1016,31 @@ def render_page(
     h_img, w_img = arr.shape[:2]
     img_gray = arr.mean(axis=2)
 
-    items_raw = trans_data.get("items", [])
+    items_raw = list(trans_data.get("items", []))
     warnings: list[str] = []
     errors: list[str] = []
+
+    # Repeat rules (page `repeat` + shared work/repeat.json): translate recurring labels once. They only touch
+    # spans that no explicit item claims, so explicit items always win.
+    shared_rules: Any = None
+    shared_path = work_dir / "repeat.json"
+    if shared_path.is_file():
+        try:
+            shared_rules = json.loads(shared_path.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            errors.append(f"ERROR: repeat.json (INVALID_REPEAT): not valid JSON ({exc})")
+    rules = merge_rules(shared_rules, trans_data.get("repeat"), errors, page_no)
+    if rules:
+        explicit_claims: set[str] = set()
+        for raw in items_raw:
+            explicit_claims.update(raw.get("span_ids") or [])
+            box = raw.get("box")
+            if box and len(box) == 4:
+                cover = tuple(int(round(v)) for v in box)
+                explicit_claims.update(
+                    sid for sid, sp in spans_by_id.items() if _box_coverage(sp["box"], cover) >= _BOX_CLAIM_COVERAGE  # type: ignore[arg-type]
+                )
+        items_raw += expand_repeat_rules(rules, list(spans_by_id.values()), explicit_claims)
 
     # Step 1: Resolve all item base boxes and identify untouched spans as neighbor barriers
     claimed_span_ids: set[str] = set()

@@ -23,7 +23,7 @@ from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe
 # Per-document artifacts inside work\ that must never leak from one source PDF into another
 _CTRL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _DOC_ARTIFACT_SUBDIRS = ("pages", "previews", "translations", "rendered", "rendered_previews")
-_DOC_ARTIFACT_FILES = ("manifest.json", "document_overview.txt", "glossary.md")
+_DOC_ARTIFACT_FILES = ("manifest.json", "document_overview.txt", "glossary.md", "repeat.json")
 
 
 def file_sha256(path: Path) -> str:

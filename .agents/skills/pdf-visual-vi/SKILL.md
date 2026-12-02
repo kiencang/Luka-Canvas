@@ -61,7 +61,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tools\render_pdf.ps1' -
 - **Contract `tools\render_pdf.ps1` (`-Action Render`):**
   - Tham số: `-WorkDir` *(mặc định `'work'`)*, `-Pages` *(vd `'1'`, `'1-3'`; bỏ trống sẽ render mọi tệp trong `work\translations\`)*, `-PreviewMaxPx <int>` *(mặc định `1600`)*.
   - Đầu ra tệp: `work\rendered\page_XXXX.png`, `work\rendered_previews\page_XXXX.jpg`, `work\rendered\page_XXXX_layout.json`.
-  - Đầu ra stdout: `[RENDER OK] page <p>: <N> items | warnings: <W> | errors: <E>`, kèm chi tiết từng cảnh báo `WARNING: page <p> item <id> (OVERFLOW|TINY_FONT|BOX_COLLISION|OUT_OF_BOUNDS)`, `WARNING: page <p> (UNTRANSLATED_HINT)` hoặc `ERROR: ... (INVALID_SPAN_ID|MISSING_BOX|GROUP_SPREAD)`.
+  - Đầu ra stdout: `[RENDER OK] page <p>: <N> items | warnings: <W> | errors: <E>`, kèm chi tiết từng cảnh báo `WARNING: page <p> item <id> (OVERFLOW|TINY_FONT|BOX_COLLISION|OUT_OF_BOUNDS)`, `WARNING: page <p> (UNTRANSLATED_HINT)` hoặc `ERROR: ... (INVALID_SPAN_ID|MISSING_BOX|GROUP_SPREAD|INVALID_REPEAT)`.
 - **Vòng lặp Visual QA (bắt buộc khi có lỗi/cảnh báo, và nên xem nhanh ít nhất các trang phức tạp):**
   - Nếu có `ERROR` hoặc `WARNING`, mở xem `work\rendered_previews\page_XXXX.jpg` của trang đó, chỉnh sửa ngắn gọn lại câu dịch / ngắt dòng `\n` / thuộc tính `box`/`expand`/`bg_mode` trong `work\translations\page_XXXX.json` rồi chạy lại `-Action Render -Pages '<trang_đó>'` (tối đa 1–2 vòng sửa).
 

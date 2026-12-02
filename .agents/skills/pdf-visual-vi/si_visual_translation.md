@@ -131,6 +131,23 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
 ```
 
 - **Luôn ưu tiên gom đoạn vào `span_ids`:** Gom tất cả `id` thuộc cùng 1 tiêu đề, cùng 1 ô bảng hoặc cùng 1 đoạn văn vào **1 mục duy nhất** (`span_ids: [...]`) để câu dịch tự nhiên liền mạch, không bị ngắt cụt theo từng dòng OCR.
+- **Nhãn lặp lại nhiều lần → dùng `repeat` thay vì viết từng mục:** khi cùng một nhãn gốc xuất hiện hàng chục lần (ô bảng `Push side`/`Pull side`, `Without magnet`, cột mô tả lặp lại...), khai báo **một lần** trong khóa `repeat` của tệp trang; công cụ áp dụng cho mọi vùng chữ khớp mà **không** mục nào ở `items` đã nhận.
+
+  ```json
+  {
+    "page": 15,
+    "items": [ ... ],
+    "repeat": {
+      "Digital Output": "Ngõ ra số",
+      "Position\nPulse /A\nOutput": {"text": "Ngõ ra xung vị trí /A", "align": "left"}
+    }
+  }
+  ```
+  - **Khóa** là chữ gốc đúng như trong `page_XXXX_ai.txt` (không phân biệt số khoảng trắng, có phân biệt hoa/thường). Khóa nhiều dòng (`\n`) khớp các vùng chữ **xếp chồng trong cùng một ô** theo đúng thứ tự dòng, không khớp các dòng ở ô khác.
+  - **Giá trị** là chuỗi dịch hoặc đối tượng có `text` cùng mọi thuộc tính của mục (`bold`, `align`, `valign`, `size`, `min_size`, `color`, `bg_mode`, `expand`, `paragraph`, `justify`). Nên **không** gõ `\n` trong chuỗi dịch của ô bảng để công cụ tự ngắt theo bề rộng ô.
+  - Mục tường minh trong `items` luôn thắng `repeat`; quy tắc dài (nhiều dòng) được thử trước quy tắc ngắn.
+  - Quy tắc dùng chung nhiều trang đặt trong **`work\repeat.json`** (đối tượng `{"khóa": giá trị}`); quy tắc trong tệp trang thắng khi trùng khóa. Trang chỉ có quy tắc lặp vẫn phải có tệp `page_XXXX.json` (có thể `{"page": N, "items": []}`).
+  - Lỗi `ERROR: ... (INVALID_REPEAT)` nghĩa là khóa/giá trị rỗng hoặc sai kiểu.
 - **Giữ nguyên số thứ tự đầu dòng tách riêng:** Nếu số thứ tự (`1.`, `2.`, `3.`) nằm tách riêng bên trái khỏi span chữ, giữ `align: "left"` và **không** lặp lại số thứ tự đó trong chuỗi dịch.
 - **Chỉ dùng `box: [x1, y1, x2, y2]` thủ công khi:**
   1. Một ô bảng bị OCR gộp nhầm 2 cột cần tách riêng 2 hộp sạch;
@@ -153,5 +170,6 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
 - `BOX_COLLISION`: hai đoạn chữ dịch **thực sự chồng lên nhau** (không còn báo cho các khung xóa chỉ chạm nhau). Kiểm tra xem 2 mục liền kề có gom trùng `span_id` không, hoặc đặt `"expand": false` cho mục bị lấn.
 - `UNTRANSLATED_HINT`: cảnh báo theo trang, liệt kê các vùng chữ gốc chưa được dịch nhưng còn chứa từ tiếng Anh thật (không phải mã/số liệu). Chỉ là gợi ý: nếu là nhãn cần dịch thì bổ sung mục `span_ids` tương ứng; nếu là tên riêng/mã cần giữ nguyên thì bỏ qua.
 - `INVALID_SPAN_ID`: đối chiếu lại `page_XXXX_ai.txt` (hoặc `page_XXXX_spans.json`) và sửa đúng mã `S...`.
+- `INVALID_REPEAT`: một quy tắc `repeat` (hoặc `work\repeat.json`) có khóa/giá trị rỗng, sai kiểu hoặc tệp không phải JSON hợp lệ.
 - `GROUP_SPREAD`: các mã trong một mục `span_ids` nằm rải rác (ví dụ cùng một nhãn của nhiều hình khác nhau, hoặc các nhãn xếp trên cùng một hàng nhưng cách xa nhau), nếu gộp sẽ xóa luôn hình vẽ ở giữa. Tách thành từng mục riêng cho mỗi nhãn; chỉ đặt `"allow_spread": true` khi thật sự cần gộp.
 - Tối đa 1–2 vòng sửa cho mỗi trang có cảnh báo rồi chuyển tiếp cụm trang tiếp theo.

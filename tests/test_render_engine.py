@@ -195,7 +195,14 @@ class TestRenderEngine(unittest.TestCase):
         self.assertEqual(rec["bg_mode_used"], "stroke_mask")
         self.assertEqual(res["figure_pixel"], [30, 90, 160], "picture between the labels must survive")
 
-    def _render_labels(self, items: list[dict], spans: list[dict], wall_x: int | None = None) -> dict:
+    def _render_labels(
+        self,
+        items: list[dict],
+        spans: list[dict],
+        wall_x: int | None = None,
+        repeat: dict | None = None,
+        shared_repeat: dict | None = None,
+    ) -> dict:
         """Render on a blank 900x400 canvas, optionally with a dark vertical wall at `wall_x`; return the layout."""
         with tempfile.TemporaryDirectory(prefix="luka_rend_w2_") as td:
             work = Path(td) / "work"
@@ -209,12 +216,18 @@ class TestRenderEngine(unittest.TestCase):
             (work / "pages" / "page_0001_spans.json").write_text(
                 json.dumps({"page": 1, "width_px": 900, "height_px": 400, "spans": spans}), encoding="utf-8"
             )
+            page_json: dict = {"page": 1, "items": items}
+            if repeat is not None:
+                page_json["repeat"] = repeat
             (work / "translations" / "page_0001.json").write_text(
-                json.dumps({"page": 1, "items": items}, ensure_ascii=False), encoding="utf-8"
+                json.dumps(page_json, ensure_ascii=False), encoding="utf-8"
             )
+            if shared_repeat is not None:
+                (work / "repeat.json").write_text(json.dumps(shared_repeat, ensure_ascii=False), encoding="utf-8")
             res = render_page(1, work, self.fonts)
             layout = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))
             layout["_warnings"] = res["warnings"]
+            layout["_errors"] = res["errors"]
             layout["_pixels"] = np.array(Image.open(res["out_png"]).convert("L"))
             return layout
 
@@ -316,6 +329,38 @@ class TestRenderEngine(unittest.TestCase):
         self.assertGreaterEqual(len(full), 2, "interior lines must be stretched to the right edge")
         # the paragraph's last line is not stretched: the lowest inked row ends well short of the edge
         self.assertLess(right_edges[-1], box[2] - 20)
+
+    @staticmethod
+    def _label_spans(texts: list[str]) -> list[dict]:
+        return [
+            {"id": f"S{i}", "box": [40, 40 + i * 40, 200, 64 + i * 40], "text": t, "source": "native",
+             "style": {"bold": False, "size_px": 18, "color": "#111111", "rotate": 0}}
+            for i, t in enumerate(texts)
+        ]
+
+    def test_repeat_rule_translates_every_occurrence_without_item_per_label(self) -> None:
+        spans = self._label_spans(["Without magnet"] * 5 + ["Other"])
+        layout = self._render_labels([], spans, repeat={"Without magnet": {"text": "Không nam châm", "align": "center"}})
+        self.assertEqual(layout["_errors"], [])
+        self.assertEqual([r["text"] for r in layout["translated"]], ["Không nam châm"] * 5)
+        self.assertEqual([u["id"] for u in layout["untouched"]], ["S5"], "the unmatched label stays untouched")
+
+    def test_explicit_item_beats_repeat_rule_and_shared_file_is_used(self) -> None:
+        spans = self._label_spans(["Push side", "Push side", "Pull side"])
+        layout = self._render_labels(
+            [{"id": "T1", "span_ids": ["S0"], "text": "Phía đẩy (đặc biệt)"}],
+            spans,
+            repeat={"Push side": "Phía đẩy"},
+            shared_repeat={"Pull side": "Phía kéo", "Push side": "SAI: bị ghi đè bởi quy tắc trang"},
+        )
+        texts = {r["id"]: r["text"] for r in layout["translated"]}
+        self.assertEqual(texts["T1"], "Phía đẩy (đặc biệt)")
+        self.assertEqual(sorted(t for i, t in texts.items() if i != "T1"), ["Phía kéo", "Phía đẩy"])
+
+    def test_invalid_repeat_json_is_reported(self) -> None:
+        spans = self._label_spans(["Label"])
+        layout = self._render_labels([], spans, repeat={"Label": ""})
+        self.assertTrue(any("INVALID_REPEAT" in e for e in layout["_errors"]), layout["_errors"])
 
     def test_render_page_table_cell_snap_nfc_rotation_and_qa_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rend_test_") as td:
