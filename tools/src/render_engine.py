@@ -948,12 +948,17 @@ def _group_row_gap(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> 
     med_h = float(heights[len(heights) // 2])
     worst = 0.0
     for i, a in enumerate(boxes):
-        for b in boxes[i + 1 :]:
-            if min(a[3], b[3]) - max(a[1], b[1]) < 0.5 * med_h:
+        nearest = None  # gap to the next row-mate on the right; spans sitting in between fill the gap
+        for j, b in enumerate(boxes):
+            if i == j or min(a[3], b[3]) - max(a[1], b[1]) < 0.5 * med_h:
                 continue  # not on the same row
-            gap = max(a[0], b[0]) - min(a[2], b[2])
-            if gap > worst:
-                worst = float(gap)
+            if b[0] < a[0] or (b[0] == a[0] and j < i):
+                continue
+            gap = b[0] - a[2]
+            if nearest is None or gap < nearest:
+                nearest = gap
+        if nearest is not None and nearest > worst:
+            worst = float(nearest)
     return worst / med_h if worst >= _MIN_ROW_GAP_PX else 0.0
 
 

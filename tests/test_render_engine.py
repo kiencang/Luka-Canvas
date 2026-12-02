@@ -123,6 +123,13 @@ class TestRenderEngine(unittest.TestCase):
         res, _ = self._render_with(spans, [{"id": "T1", "span_ids": ["S1", "S2", "S3"], "text": "Đầu nối"}])
         self.assertTrue(any("GROUP_SPREAD" in e and "line-heights apart" in e for e in res["errors"]), res["errors"])
 
+    def test_one_text_line_split_into_many_spans_is_not_flagged_as_spread(self) -> None:
+        # OCR often cuts a single line into several adjacent word spans; only gaps between neighbours count
+        xs = [(20, 60), (68, 200), (208, 400), (408, 700)]
+        spans = [{"id": f"S{i}", "box": [a, 100, b, 122], "text": f"w{i}", "style": self._style()} for i, (a, b) in enumerate(xs)]
+        res, _ = self._render_with(spans, [{"id": "T1", "span_ids": [f"S{i}" for i in range(4)], "text": "Một dòng chữ dài"}])
+        self.assertFalse(any("GROUP_SPREAD" in e for e in res["errors"]), res["errors"])
+
     def test_scattered_span_group_can_be_forced(self) -> None:
         spans = [
             {"id": "S1", "box": [20, 20, 140, 42], "text": "A", "style": self._style()},

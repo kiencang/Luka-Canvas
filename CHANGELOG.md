@@ -28,6 +28,8 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 - **Chữ rác OCR và ký hiệu font biểu tượng không còn làm nhiễu `ai.txt`:** vùng chữ OCR bị bộ lọc `span_quality` coi là rác được ẩn khỏi `page_XXXX_ai.txt` và `document_overview.txt` (tiêu đề ghi thêm `N OCR noise omitted`; tệp `spans.json` vẫn đủ). Vùng chữ lấy từ font biểu tượng (Symbol, Wingdings, Zapf Dingbats, `MetaSond` của Festo — số trong khung, mũi tên) được đánh dấu `style.symbol` và xếp vào nhóm số/mã bị lược khỏi bản xem gọn, không còn xuất hiện như `aC`, `aJ`.
 
+- **`GROUP_SPREAD` không còn báo giả cho một dòng chữ bị OCR cắt thành nhiều mảnh:** kiểm tra khoảng cách cùng hàng nay chỉ xét khoảng trống giữa hai vùng chữ liền kề nhau trên hàng (trước đây so mọi cặp nên một câu dài chia thành 5 mảnh sát nhau vẫn bị coi là rải rác). Phát hiện khi dịch lại catalog 14 trang làm mốc so sánh.
+
 ### Fixed
 - **Trang có thuộc tính `/Rotate` (catalog khổ ngang, trang in ghép đôi) không còn bị đặt chữ và xóa nền sai chỗ:**
   - `prepare_engine.py` / `layout_barriers.py`: PyMuPDF trả tọa độ chữ và nét vẽ theo hệ chưa xoay trong khi ảnh trang đã xoay, nên khung chữ nằm ngoài ảnh (`OUT_OF_BOUNDS`) và công cụ xóa nhầm chữ gốc. Nay mọi khung chữ, hướng chữ (`rotate`) và đường kẻ bảng được quy về hệ hiển thị bằng `page.rotation_matrix`.
