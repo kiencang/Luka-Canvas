@@ -1,0 +1,31 @@
+{
+ "_doc": "Kiểm tra đạt/không đạt của dev/bench.py. Mỗi lỗi đã sửa thêm một kiểm tra ở đây để nó không quay lại. check: span_exists {text} | no_span_regex {regex} | item_min_size {text, near:[x,y], min} | max_metric {metric, max}. page: '<thư mục>/p<số>' hoặc mẫu fnmatch ('*' = mọi trang, 'jis/*' = mọi trang JIS; phải đúng trên mọi trang khớp). note: lỗi gốc và commit sửa.",
+ "core": [
+  {"page": "jis/*", "check": "no_span_regex", "regex": "\\|", "note": "Đường kẻ bảng OCR thành '|' gộp hai ô (sửa 690842b)"},
+  {"page": "jis/p1", "check": "span_exists", "text": "acting", "note": "'acting | Pull' gộp qua đường kẻ (690842b)"},
+  {"page": "jis/p1", "check": "span_exists", "text": "Pull side", "note": "'acting | Pull' gộp qua đường kẻ (690842b)"},
+  {"page": "jis/p7", "check": "span_exists", "text": "St<10", "note": "'St<10 | St>10' gộp qua đường kẻ (690842b)"},
+  {"page": "jis/p7", "check": "span_exists", "text": "Bore sizeltem", "note": "'Bore sizeltem A | AB | AC' gộp tiêu đề bảng (690842b)"},
+  {"page": "jis/p13", "check": "span_exists", "text": "Mounting accessories and Knuckle", "note": "Tiêu đề bị cắt đôi do token '|' làm lệch nhóm dòng (690842b)"},
+  {"page": "jis/p4", "check": "item_min_size", "text": "A+Hành trình", "near": [219, 775], "min": 20, "note": "Viền khử răng cưa chặn nới rộng, nhãn co còn 14px (690842b)"},
+  {"page": "jis/p10", "check": "item_min_size", "text": "Giá giữ nam châm", "near": [1107, 2089], "min": 18, "note": "Ô hẹp: nén ngang thay vì co (690842b)"},
+  {"page": "*", "check": "max_metric", "metric": "OVERFLOW", "max": 0, "note": "Nhãn kích thước tràn khung (690842b)"},
+  {"page": "*", "check": "max_metric", "metric": "errors", "max": 0, "note": "Không lỗi render"}
+ ],
+ "native": [
+  {"page": "*", "check": "max_metric", "metric": "OVERFLOW", "max": 0, "note": "Không tràn khung"},
+  {"page": "*", "check": "max_metric", "metric": "TINY_FONT", "max": 0, "note": "TINY_FONT 5 -> 0 (56b739b)"}
+ ],
+ "jis": [
+  {"page": "*", "check": "no_span_regex", "regex": "\\|", "note": "Đường kẻ bảng OCR thành '|' gộp hai ô (sửa 690842b)"},
+  {"page": "work_690842b/p1", "check": "span_exists", "text": "acting", "note": "'acting | Pull' gộp qua đường kẻ (690842b)"},
+  {"page": "work_690842b/p1", "check": "span_exists", "text": "Pull side", "note": "'acting | Pull' gộp qua đường kẻ (690842b)"},
+  {"page": "work_690842b/p7", "check": "span_exists", "text": "St<10", "note": "'St<10 | St>10' gộp qua đường kẻ (690842b)"},
+  {"page": "work_690842b/p7", "check": "span_exists", "text": "Bore sizeltem", "note": "'Bore sizeltem A | AB | AC' gộp tiêu đề bảng (690842b)"},
+  {"page": "work_690842b/p13", "check": "span_exists", "text": "Mounting accessories and Knuckle", "note": "Tiêu đề bị cắt đôi do token '|' làm lệch nhóm dòng (690842b)"},
+  {"page": "work_690842b/p4", "check": "item_min_size", "text": "A+Hành trình", "near": [219, 775], "min": 20, "note": "Viền khử răng cưa chặn nới rộng, nhãn co còn 14px (690842b)"},
+  {"page": "work_690842b/p10", "check": "item_min_size", "text": "Giá giữ nam châm", "near": [1107, 2089], "min": 18, "note": "Ô hẹp: nén ngang thay vì co (690842b)"},
+  {"page": "*", "check": "max_metric", "metric": "OVERFLOW", "max": 0, "note": "Nhãn kích thước tràn khung (690842b)"},
+  {"page": "*", "check": "max_metric", "metric": "errors", "max": 0, "note": "Không lỗi render"}
+ ]
+}

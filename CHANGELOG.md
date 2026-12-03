@@ -3,8 +3,24 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+### Changed
+- **Bộ đo benchmark mới `dev/bench.py` (dành cho phát triển), thay `dev/layout_metrics.py`:**
+  - `run` đo một phiên bản mã (cây làm việc hoặc một commit qua worktree tạm) trên dữ liệu vào đóng băng, theo 4 tầng:
+    - prepare: vùng chữ bị đường kẻ cắt qua, vùng chứa `|`, nhiễu, độ tin cậy OCR;
+    - render: kiểu chữ, cảnh báo theo mục, số vùng chữ chưa dịch, điểm ảnh bị đổi ngoài khung dịch;
+    - lớp chữ PDF;
+    - công sức dịch.
+  - `compare` từ chối so hai lần chạy khác dữ liệu vào. Nó báo tốt lên/xấu đi theo từng trang có ngưỡng nhiễu, và xuất ảnh ghép trước/sau cho mọi vùng ảnh thay đổi.
+  - Kiểm tra đạt/không đạt nằm trong `dev/bench_expectations.json`.
+  - Quy trình bắt buộc khi sửa `tools\src\` ghi trong `dev/BENCHMARKS.md`.
+- **Đổi mốc benchmark (dành cho phát triển):**
+  - Bộ chính mới là `core`: 23 trang khó, dịch đầy đủ, gồm 14 trang JIS cùng 9 trang AirTAC, Misumi, HIWIN, Mindman, NASA, JHF. Các trang này có chữ là đường cong vector, bảng nhiều tầng, scan có lớp OCR cũ và nhãn xoay.
+  - Bộ phụ `native` (14 trang PDF chữ gốc) thay bộ `multi`.
+  - Mốc mới: `core_690842b` và `native_690842b`, kèm cặp so với v0.3.0.
+  - Kiểm tra đạt/không đạt nhận mẫu trang (`jis/*`).
+
 ### Fixed
-- **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`.
+- **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`. Prepare lại cả 14 trang JIS: vùng chữ chứa `|` 56 → 0, ký tự `|` lọt vào lớp chữ PDF 20 → 0, mục `box` thủ công 18 → 16, và tiêu đề bảng trước bị bỏ sót (`Bore size\Item`) nay được quy tắc `repeat` dịch tự động.
 - **Nhãn kích thước CAD và nhãn đơn dòng ngắn không còn tự xuống dòng hay co quá nhỏ:**
   - Nhãn ≤32 ký tự, nguồn nằm trên một dòng, không ở trong ô bảng thì không tự ngắt dòng.
   - Khi mở rộng khung theo nhu cầu, công cụ bỏ qua viền khử răng cưa mờ của chính nét chữ gốc (2px sát mép hộp OCR); trước đây viền này chặn việc mở rộng ngay tại chỗ.
