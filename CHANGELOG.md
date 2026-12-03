@@ -4,6 +4,7 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 ### Fixed
+- **Quy tắc lặp (`repeat`) chịu được một ký tự bị OCR đọc nhầm:** nhãn dài (≥4 chữ cái) vẫn khớp khi OCR nhầm 1 ký tự quen thuộc (2 ký tự nếu nhãn ≥14 ký tự): `S`→`5`/`8`/`$`, `O`→`0`, `B`→`8`, `l`/`I`→`1`, `+`↔`t`… Ví dụ `AB+8troke` và `AtStroke` nay nhận quy tắc `AB+Stroke`, `A+Stroke`. Nhãn ngắn (`MS` với `M5`) không bao giờ khớp kiểu này. Bộ `core`: vùng bắt buộc chưa được dịch phủ 17 → 15 (JIS p7, p12); bộ `native` và `jis` không đổi điểm ảnh nào.
 - **Đọc được chữ CAD vẽ bằng nét vector và chữ trong hình trên trang chữ gốc:**
   - Bản vẽ CAD xuất sang PDF thường vẽ nhãn bằng nét vector, còn catalog hay dán chữ dưới dạng hình. Lớp chữ gốc không có những chữ này nên trước đây chúng không thành vùng chữ, và AI dịch phải tự thấy rồi vẽ khung thủ công.
   - Nay trên trang chữ gốc (không phải scan), prepare che toàn bộ chữ gốc trên ảnh trang rồi OCR phần còn lại một lần (Tesseract `--psm 11`). Chỉ giữ dòng có độ tin cậy ≥80 và có từ thật (≥3 chữ cái, có nguyên âm), rồi ghép các mảnh cùng dòng nằm sát nhau (`LOCATION` + `OF`, `C` + `BOLT`). Nhờ vậy mã kích thước, nét gạch và đường cong đọc nhầm thành chữ không thành vùng chữ.

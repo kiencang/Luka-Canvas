@@ -15,7 +15,7 @@ stack of lines) that matches and that no explicit item already claims.
   rule wins for the same key).
 
 Matching is tolerant of what OCR does to short labels: spaces and dots may be missing or extra ("CB: CBtype",
-"Thruhole"), and a one-line key also matches a row of adjacent spans ("Without" + "magnet"). With the page image,
+"Thruhole"), a glyph or two of a longer label may be misread ("AB+8troke", "AtStroke"), and a one-line key also matches a row of adjacent spans ("Without" + "magnet"). With the page image,
 `split_embedded_labels` also translates a key that sits inside a longer span between codes and numbers
 ("M4x0.7 Thru.hole:Φ3.4"): the span is cut at the blank columns around the label, so the codes keep their pixels.
 """
@@ -61,8 +61,24 @@ def _loose_re(key: str) -> re.Pattern[str]:
     return re.compile(_loose(key))
 
 
+# Glyphs Tesseract mistakes for one another on small catalog labels: key character -> what OCR may print.
+_SLIPS = {
+    "S": "58$", "s": "58", "O": "0", "o": "0", "B": "8", "Z": "2", "G": "6", "l": "1I|i", "I": "1l|", "i": "l1",
+    "+": "t4", "t": "+",
+}
+
+
+def _ocr_slip(key: str, text: str) -> bool:
+    """`text` is `key` with a glyph or two misread ("AB+8troke", "AtStroke"); short keys never qualify."""
+    k, t = _squash(key), _squash(text)
+    if len(k) != len(t) or sum(ch.isalpha() for ch in k) < 4:
+        return False
+    diffs = [(a, b) for a, b in zip(k, t, strict=True) if a != b]
+    return 0 < len(diffs) <= (2 if len(k) >= 14 else 1) and all(b in _SLIPS.get(a, "") for a, b in diffs)
+
+
 def _matches(key: str, text: str) -> bool:
-    return text == key or _loose_re(key).fullmatch(text) is not None
+    return text == key or _loose_re(key).fullmatch(text) is not None or _ocr_slip(key, text)
 
 
 def _row_chains(key: str, free: list[dict[str, Any]], used: set[str]) -> list[list[dict[str, Any]]]:

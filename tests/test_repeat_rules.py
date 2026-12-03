@@ -81,6 +81,14 @@ class TestRepeatRules(unittest.TestCase):
         got = {i["span_ids"][0]: i["text"] for i in expand_repeat_rules(rules, spans, set())}
         self.assertEqual(got, {"S1": "CB: Loại CB", "S2": "Lỗ xuyên", "S3": "A+Hành trình"})
 
+    def test_misread_glyph_in_a_longer_label_still_matches(self) -> None:
+        spans = [_sp("S1", "AB+8troke", 10, 10), _sp("S2", "AtStroke", 10, 50), _sp("S3", "AB+Stroke", 10, 90),
+                 _sp("S4", "M5", 10, 130), _sp("S5", "AB+8troka", 10, 170), _sp("S6", "A+5tr0ke", 10, 210)]
+        rules = {"AB+Stroke": "AB+Hành trình", "A+Stroke": "A+Hành trình", "MS": "x"}
+        got = {i["span_ids"][0]: i["text"] for i in expand_repeat_rules(rules, spans, set())}
+        # One known OCR slip is tolerated; short keys ("MS" vs "M5"), other letters and two slips are not.
+        self.assertEqual(got, {"S1": "AB+Hành trình", "S2": "A+Hành trình", "S3": "AB+Hành trình"})
+
     def test_one_line_rule_matches_a_row_of_adjacent_spans(self) -> None:
         spans = [_sp("S1", "Without", 10, 10, w=60), _sp("S2", "magnet", 80, 12, w=60), _sp("S3", "magnet", 400, 10)]
         items = expand_repeat_rules({"Without magnet": "Không nam châm"}, spans, set())
