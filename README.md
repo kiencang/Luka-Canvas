@@ -1,4 +1,4 @@
-# Luka-Canvas — Dịch PDF Giữ Nguyên 100% Bố cục cho AI Agent
+# Luka-Canvas
 
 Công cụ AI Agent tự động dịch tài liệu PDF tiếng Anh sang tiếng Việt **giữ nguyên tuyệt đối hình ảnh, bảng biểu, số liệu và bản vẽ CAD**, xuất ra tệp PDF sắc nét (250 DPI) kèm lớp chữ tiếng Việt ẩn hỗ trợ tìm kiếm (`Ctrl+F`) và sao chép văn bản.
 
