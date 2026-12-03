@@ -7,7 +7,7 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 - **Prepare nhanh hơn khi có nhiều trang cần OCR:**
   - **Trước:** prepare dựng xong mọi trang rồi mới bắt đầu OCR, đo kiểu chữ trên một lõi, và chờ cả tài liệu xong lượt đầu mới khởi động lượt OCR thứ hai.
   - **Nay:** việc OCR của mỗi trang được gửi ngay khi trang đó dựng xong. Trang nào có kết quả thì đo kiểu chữ trong lúc các tiến trình con OCR trang khác. Lượt thứ hai của một trang bắt đầu ngay khi lượt đầu của chính trang đó xong.
-  - **Kết quả:** đầu ra giống hệt từng byte trên 14 trang JIS. Bộ `core`: JIS 104 → 90 giây, AirTAC 13,5 → 10,6, NASA 14,7 → 12,7. Không chỉ số nào thay đổi.
+  - **Kết quả:** đầu ra giống hệt từng byte trên 14 trang JIS. Bộ `core`: JIS 104 → 89 giây, AirTAC 13,5 → 10,9, NASA 14,7 → 13,5. Không chỉ số nào thay đổi.
 
 ### Fixed
 - **Ký hiệu đường kính trên trang scan không còn bị đọc thành `®`/`©`:** bộ OCR tiếng Anh không có ký tự `Ø`, nên `Thru.hole:Ø5.2` bị đọc thành `Thru.hole:®5.2` và `Ø32~Ø100` thành `®32~d100`; ký hiệu sai lọt sang bản dịch. Prepare nay đổi `®`/`©` đứng trước số hoặc mã kích thước (`ØCD`, `8-ØJ`) thành `Ø`, và sửa đầu trên của khoảng đường kính khi `Ø` bị đọc thành `0`/`d`/`%`/`»`, hoặc thành `9` nếu số đọc ra vô lý (`Ø32~9100` → `Ø32~Ø100`). Ký hiệu bản quyền (`© Festo`, `©2020`) và nhãn hiệu (`FESTO®`) giữ nguyên. Bộ `core`: 67 vùng chữ JIS và 3 vùng AirTAC p9 được sửa.
