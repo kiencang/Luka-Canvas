@@ -161,6 +161,11 @@ def has_vertical_barrier_between(
     return False
 
 
+# Within the halo band only ink this far from the background counts (a ~210 grey anti-alias edge on white does not)
+_HALO_RGB_THRESH = 90.0
+_HALO_GRAY_THRESH = 52.0
+
+
 def _pixel_barrier_limit(
     img_gray: np.ndarray | None,
     box: tuple[int, int, int, int],
@@ -170,8 +175,13 @@ def _pixel_barrier_limit(
     *,
     img_rgb: np.ndarray | None = None,
     bg_rgb: tuple[int, int, int] | None = None,
+    halo_px: int = 0,
 ) -> int:
-    """Probe outward on `side` ('left'|'right'|'top'|'bottom') for a border, color edge, or foreign ink."""
+    """Probe outward on `side` ('left'|'right'|'top'|'bottom') for a border, color edge, or foreign ink.
+
+    `halo_px`: the first columns/rows next to the box only stop on solid ink, so the faint anti-aliased edge of the
+    box's own glyphs (OCR boxes often clip the last stroke by a pixel) does not read as a neighbour.
+    """
     use_rgb = img_rgb is not None and bg_rgb is not None
     if not use_rgb and (img_gray is None or bg_lum is None):
         return max_probe
@@ -212,11 +222,13 @@ def _pixel_barrier_limit(
 
         if strip.size == 0:
             return step - 1
+        halo = step <= halo_px
         if use_rgb:
             dist = np.linalg.norm(strip.astype(np.float32) - bg_vec, axis=1)
-            changed = dist > rgb_thresh
+            changed = dist > (_HALO_RGB_THRESH if halo else rgb_thresh)
         else:
-            changed = np.abs(strip.astype(np.float32) - float(bg_lum)) > gray_thresh  # type: ignore[arg-type]
+            diff = np.abs(strip.astype(np.float32) - float(bg_lum))  # type: ignore[arg-type]
+            changed = diff > (_HALO_GRAY_THRESH if halo else gray_thresh)
         if float(np.mean(changed)) >= 0.35 or int(np.sum(changed)) >= 6:
             return max(0, step - 1)
     return max_probe
@@ -265,6 +277,7 @@ def safe_expand_box(
     max_pad_y: int = 8,
     border_margin: int = 3,
     neighbor_margin: int = 5,
+    halo_px: int = 0,
 ) -> tuple[int, int, int, int]:
     """Expand a text box safely into adjacent empty background without touching table borders or neighbors."""
     w_img, h_img = page_wh
@@ -313,13 +326,13 @@ def safe_expand_box(
     # 4. Pixel-based border/badge/ink check (RGB catches light borders on tinted pills/cards)
     if (img_rgb is not None and bg_rgb is not None) or (img_gray is not None and bg_lum is not None):
         if lim_left > 0:
-            lim_left = min(lim_left, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "left", lim_left + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
+            lim_left = min(lim_left, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "left", lim_left + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb, halo_px=halo_px) - border_margin))
         if lim_right > 0:
-            lim_right = min(lim_right, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "right", lim_right + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
+            lim_right = min(lim_right, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "right", lim_right + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb, halo_px=halo_px) - border_margin))
         if lim_top > 0:
-            lim_top = min(lim_top, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "top", lim_top + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
+            lim_top = min(lim_top, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "top", lim_top + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb, halo_px=halo_px) - border_margin))
         if lim_bottom > 0:
-            lim_bottom = min(lim_bottom, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "bottom", lim_bottom + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb) - border_margin))
+            lim_bottom = min(lim_bottom, max(0, _pixel_barrier_limit(img_gray, (x1, y1, x2, y2), "bottom", lim_bottom + border_margin, bg_lum, img_rgb=img_rgb, bg_rgb=bg_rgb, halo_px=halo_px) - border_margin))
 
     return (x1 - lim_left, y1 - lim_top, x2 + lim_right, y2 + lim_bottom)
 

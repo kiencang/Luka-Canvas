@@ -1,0 +1,180 @@
+{
+ "t01/p3": {
+  "items": 36,
+  "shrunk": 0,
+  "cohort_spread": 0.107,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t01/p8": {
+  "items": 11,
+  "shrunk": 0,
+  "cohort_spread": 0.107,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t01/p10": {
+  "items": 13,
+  "shrunk": 0,
+  "cohort_spread": 0.107,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p5": {
+  "items": 10,
+  "shrunk": 0,
+  "cohort_spread": 0.114,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p9": {
+  "items": 14,
+  "shrunk": 0,
+  "cohort_spread": 0.114,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t02/p13": {
+  "items": 14,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t03/p1": {
+  "items": 0,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t04/p6": {
+  "items": 81,
+  "shrunk": 0,
+  "cohort_spread": 0.014,
+  "family_mix": 2,
+  "warnings": {
+   "errors": 8,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t04/p10": {
+  "items": 17,
+  "shrunk": 0,
+  "cohort_spread": 0.028,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t04/p13": {
+  "items": 36,
+  "shrunk": 0,
+  "cohort_spread": 0.033,
+  "family_mix": 3,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t05/p4": {
+  "items": 28,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t05/p15": {
+  "items": 12,
+  "shrunk": 0,
+  "cohort_spread": 0.012,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t06b/p50": {
+  "items": 7,
+  "shrunk": 0,
+  "cohort_spread": 0.029,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t07/p4": {
+  "items": 55,
+  "shrunk": 0,
+  "cohort_spread": 0.057,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t07/p10": {
+  "items": 15,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0,
+   "UNTRANSLATED_HINT": 1
+  }
+ },
+ "t08/p1": {
+  "items": 6,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 1,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t08/p33": {
+  "items": 1,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t09/p17": {
+  "items": 42,
+  "shrunk": 0,
+  "cohort_spread": 0.018,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ },
+ "t11/p344": {
+  "items": 2,
+  "shrunk": 0,
+  "cohort_spread": 0.0,
+  "family_mix": 0,
+  "warnings": {
+   "errors": 0
+  }
+ }
+}

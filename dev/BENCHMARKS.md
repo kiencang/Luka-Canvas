@@ -36,6 +36,10 @@ Lưu ý: bản dịch (`translations\`) của `multi` giữ nguyên qua các l�
 | `multi_91ab525` | 91ab525 | 449 | 0 | 0.061 | 13 | 0 | 8 (*) |
 | `multi_b49978d` | b49978d | 400 | 0 | 0.062 | 13 | 0 | 8 (*) |
 | `jis_b49978d` | b49978d (mốc đầu của `jis`) | 285 | 6 | 0.141 | 16 | 7 | 0 |
+| `multi_dd6b5f1-wip` | dd6b5f1 + tách OCR tại `\|`, nhãn đơn dòng nén ngang (chưa commit) | 400 | 0 | 0.062 | 13 | 0 | 8 (*) |
+| `jis_dd6b5f1-wip` | như trên | 285 | 5 | 0.128 | 15 | 2 | 0 |
+
+`jis_b49978d` còn 1 `OVERFLOW`; `jis_dd6b5f1-wip` không còn. Phần tách vùng chữ OCR chỉ đổi bước prepare nên hai dòng `-wip` chưa phản ánh (dữ liệu vào được prepare từ trước); kết quả đo riêng ghi trong `meta.json` của `jis_dd6b5f1-wip`.
 
 (*) Toàn bộ là `GROUP_SPREAD` trên NSK trang 6: các mục gộp nhãn rải rác do người dịch viết trước đây, nay bị chặn đúng chủ đích; không phải lỗi mới của công cụ.
 

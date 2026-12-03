@@ -655,6 +655,56 @@ def _layout_fit(
     return "normal", n_size, n_lines, n_ov, n_ovpx
 
 
+def _draw_squeezed(
+    canvas: Image.Image,
+    fonts: FontRegistry,
+    xy: tuple[float, float],
+    text: str,
+    family: str,
+    bold: bool,
+    size: int,
+    fg_rgb: tuple[int, int, int],
+    hscale: float,
+) -> None:
+    """Draw one line at `xy` compressed horizontally to `hscale` of its natural width."""
+    pad = size
+    lw = fonts.measure_line(text, family, bold, size)
+    tmp = Image.new("RGBA", (int(lw) + 2 * pad, 3 * size + 2 * pad), (0, 0, 0, 0))
+    fonts.draw_line(ImageDraw.Draw(tmp), (float(pad), float(pad)), text, family, bold, size, (*fg_rgb, 255))
+    new_w = max(1, int(round(tmp.width * hscale)))
+    sq = tmp.resize((new_w, tmp.height), Image.Resampling.LANCZOS)
+    x, y = xy
+    canvas.paste(sq, (int(round(x - pad * hscale)), int(round(y - pad))), sq)
+
+
+def _single_source_row(boxes: list[list[int]] | list[tuple[int, int, int, int]]) -> bool:
+    """True when all source span boxes share one text row (each overlaps the others by half the smaller height)."""
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1 :]:
+            ov = min(a[3], b[3]) - max(a[1], b[1])
+            if ov < 0.5 * min(a[3] - a[1], b[3] - b[1]):
+                return False
+    return True
+
+
+def _squeeze_fit(
+    text: str, fonts: FontRegistry, bold: bool, box_w: int, box_h: int, *, max_size: int, floor: int
+) -> tuple[int, float] | None:
+    """Largest condensed size whose single line fits `box_w` when squeezed to no less than `_MIN_HSCALE`."""
+    avail = max(4.0, box_w - 2.0)
+    for size in range(max_size, floor - 1, -1):
+        top, bot = fonts.line_ink_vbounds(text, "condensed", bold, size)
+        if bot - top > box_h + 2:
+            continue
+        lw = fonts.measure_line(text, "condensed", bold, size)
+        if lw <= 0:
+            return None
+        hs = min(1.0, avail / lw)
+        if hs >= _MIN_HSCALE:
+            return size, hs
+    return None
+
+
 def _optical_start_y(
     lines: list[str],
     fonts: FontRegistry,
@@ -729,13 +779,13 @@ def _harmonize_sibling_groups(
 
     for i in range(n):
         a = fitted[i]
-        if a["overflowed"] or a["wrap_mode"] != "greedy":
+        if a["overflowed"] or a["wrap_mode"] != "greedy" or a["hscale"] < 1.0:
             continue
         ax1, ay1, ax2, ay2 = a["box"]
         abw, abh = max(1, ax2 - ax1), max(1, ay2 - ay1)
         for j in range(i + 1, n):
             b = fitted[j]
-            if b["overflowed"] or b["wrap_mode"] != "greedy":
+            if b["overflowed"] or b["wrap_mode"] != "greedy" or b["hscale"] < 1.0:
                 continue
             if (
                 a["bold"] != b["bold"]
@@ -906,6 +956,11 @@ _FOREIGN_INK_RATIO = 0.03
 _INK_COLLISION_SHARE = 0.2
 # Furthest a label may grow sideways (px at 250 DPI) when its translation would otherwise have to shrink.
 _WIDE_PAD_X = 700
+# Short labels (up to this many characters) whose source is one text row are never wrapped automatically.
+_ONE_ROW_LABEL_MAX_CHARS = 32
+# A one-line label that still has to drop below its minimum size may instead squeeze the condensed face horizontally
+# down to this share of its natural width (like the narrow fonts CAD dimension text is set in).
+_MIN_HSCALE = 0.8
 # Justified lines must already fill this share of the box, and may stretch each gap by at most this many spaces.
 _JUSTIFY_MIN_FILL = 0.72
 _JUSTIFY_MAX_GAP = 2.2
@@ -1298,6 +1353,18 @@ def render_page(
             is_multiline = ("\n" in it["text"]) or (
                 th >= 42 and (len(it["span_ids"]) > 1 or th > 1.7 * (it["size"] or 22))
             )
+            # A free-floating label whose source sat on one line (CAD dimension text, callouts) stays on one line:
+            # it widens, switches to condensed or squeezes instead of wrapping out of its spot.
+            if (
+                is_multiline
+                and "\n" not in it["text"]
+                and len(it["text"]) <= _ONE_ROW_LABEL_MAX_CHARS
+                and not it["in_cell"]
+                and rot == 0
+            ):
+                src = [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id]
+                if src and _single_source_row(src):
+                    is_multiline = False
         else:
             is_multiline = bool(it["multiline"])
         fit_text, wrap_mode = it["text"], "greedy"
@@ -1364,6 +1431,7 @@ def render_page(
                 max_pad_y=0,
                 border_margin=3,
                 neighbor_margin=4,
+                halo_px=2,
             )
             bx1, by1, bx2, by2 = it["box"]
             if it["align"] == "right":
@@ -1387,6 +1455,21 @@ def render_page(
                     it = {**it, "box": (nx1, by1, nx2, by2)}
                     tw = nx2 - nx1
 
+        # Last resort before a one-line label drops below its minimum size or overflows (dimension text boxed in by
+        # extension lines): squeeze the condensed face horizontally, as CAD drawings set it in narrow fonts.
+        hscale = 1.0
+        if (
+            not is_multiline
+            and rot == 0
+            and len(lines) == 1
+            and lines[0].strip()
+            and (overflowed or chosen_sz < min_sz)
+        ):
+            sq = _squeeze_fit(lines[0], fonts, it["bold"], tw, th, max_size=max_sz, floor=hard_floor)
+            if sq is not None and (overflowed or sq[0] > chosen_sz):
+                fam, chosen_sz, overflowed, ov_px = "condensed", sq[0], False, 0.0
+                hscale = sq[1]
+
         # For rotated text painted into a clipped off-screen buffer, guarantee 0 clipping of Vietnamese diacritics
         if rot != 0 and len(lines) == 1 and lines[0]:
             while chosen_sz > hard_floor:
@@ -1408,6 +1491,7 @@ def render_page(
             "fit_text": fit_text,
             "wrap_mode": wrap_mode,
             "chosen_sz": chosen_sz,
+            "hscale": hscale,
             "lines": lines,
             "overflowed": overflowed,
             "ov_px": ov_px,
@@ -1472,7 +1556,7 @@ def render_page(
                 if w_lines == lines:
                     ends = w_ends
             for li, ln in enumerate(lines):
-                lw = fonts.measure_line(ln, fam, it["bold"], chosen_sz)
+                lw = fonts.measure_line(ln, fam, it["bold"], chosen_sz) * it["hscale"]
                 words = ln.split(" ")
                 if not ends[li] and len(words) >= 2 and lw >= _JUSTIFY_MIN_FILL * (bw - 1):
                     space_w = fonts.measure_line(" ", fam, it["bold"], chosen_sz)
@@ -1493,7 +1577,11 @@ def render_page(
                     lx = float(x1)
                 if ln.strip():
                     ink_x0, ink_x1 = min(ink_x0, lx), max(ink_x1, lx + lw)
-                fonts.draw_line(draw, (lx, draw_y_origin + start_y + li * line_h), ln, fam, it["bold"], chosen_sz, it["fg_rgb"])
+                ly = draw_y_origin + start_y + li * line_h
+                if it["hscale"] < 1.0:
+                    _draw_squeezed(canvas, fonts, (lx, ly), ln, fam, it["bold"], chosen_sz, it["fg_rgb"], it["hscale"])
+                else:
+                    fonts.draw_line(draw, (lx, ly), ln, fam, it["bold"], chosen_sz, it["fg_rgb"])
             if ink_x1 > ink_x0:
                 ink_top = draw_y_origin + start_y
                 ink_rects.append((it["id"], (ink_x0, ink_top, ink_x1, ink_top + len(lines) * line_h)))
@@ -1519,6 +1607,7 @@ def render_page(
             "text": it["text"],
             "font_family": fam,
             "size_px": chosen_sz,
+            **({"hscale": round(it["hscale"], 3)} if it["hscale"] < 1.0 else {}),
             "rotate": rot,
             "bg_mode_used": it["eff_mode"],
             "fg_rgb": list(it["fg_rgb"]),

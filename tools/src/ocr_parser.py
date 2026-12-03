@@ -161,6 +161,42 @@ def _touches_vertical_barrier(w: dict[str, Any], v_barriers: list[list[float]]) 
     return False
 
 
+def _pipe_rule(cx: float, w: dict[str, Any], v_barriers: list[list[float]], snap: float = 8.0) -> list[float]:
+    """Virtual vertical rule for an OCR '|' at x=cx, snapped onto a real vector rule close by."""
+    best = None
+    for vx, vy0, _, vy1 in v_barriers:
+        if abs(vx - cx) <= snap and min(w["y2"], vy1) - max(w["y1"], vy0) >= 0.3 * w["h"]:
+            if best is None or abs(vx - cx) < abs(best - cx):
+                best = vx
+    x = float(best if best is not None else cx)
+    return [round(x, 1), float(w["y1"]), round(x, 1), float(w["y2"])]
+
+
+def _split_at_pipes(w: dict[str, Any], txt: str, v_barriers: list[list[float]]) -> list[dict[str, Any]]:
+    """Cut an OCR word at each embedded '|' (a table rule read as a glyph); register the cuts as rules."""
+    n = len(txt)
+    width = max(1.0, float(w["x2"] - w["x1"]))
+    char_w = width / n
+    cuts: list[float] = []
+    for i, ch in enumerate(txt):
+        if ch == "|":
+            rule = _pipe_rule(w["x1"] + (i + 0.5) * char_w, w, v_barriers, snap=max(8.0, 1.5 * char_w))
+            v_barriers.append(rule)
+            cuts.append(rule[0])
+    out: list[dict[str, Any]] = []
+    pieces = txt.split("|")
+    for k, piece in enumerate(pieces):
+        text = piece.strip()
+        if not text:
+            continue
+        x1 = w["x1"] if k == 0 else int(cuts[k - 1] + 2)
+        x2 = w["x2"] if k == len(pieces) - 1 else int(cuts[k] - 2)
+        if x2 <= x1:
+            continue
+        out.append({**w, "x1": x1, "x2": x2, "w": x2 - x1, "text": text})
+    return out
+
+
 def group_words_into_spans(
     words: list[dict[str, Any]],
     v_lines: list[list[float]] | None = None,
@@ -172,36 +208,27 @@ def group_words_into_spans(
     """
     if not words:
         return []
-    v_barriers = v_lines or []
-    # 1. Drop thin vertical-border artifacts ('|', '||', '[') and split "A|B" merged across a v_line
+    v_barriers = list(v_lines or [])
+    # 1. Drop thin vertical-border artifacts. Tesseract reads a table rule crossing a text line as '|'
+    # (often wider than the rule itself, and on scans there is no vector rule at all), so every '|' is
+    # treated as a cell separator: pure-pipe tokens become virtual vertical rules, and words with an
+    # embedded pipe ("sizeltem|", "|30.5|3.5/29|") are cut at the pipe into separate words.
     cleaned_words: list[dict[str, Any]] = []
     for w in words:
         txt = w["text"].strip()
         if not txt:
             continue
-        if set(txt) <= set("|[]!Il") and w["w"] <= 10 and _touches_vertical_barrier(w, v_barriers):
+        if set(txt) <= {"|"}:
+            v_barriers.append(_pipe_rule(0.5 * (w["x1"] + w["x2"]), w, v_barriers))
+            continue
+        if set(txt) <= set("[]!Il") and w["w"] <= 14 and _touches_vertical_barrier(w, v_barriers):
             continue
         # Drop suspicious low-confidence tall graphic noise (e.g. leader line / CAD edge read as letters)
         if w["h"] > 95 and w["conf"] < 65:
             continue
-        if "|" in txt and len(txt) >= 3:
-            parts = [p.strip() for p in txt.split("|") if p.strip()]
-            if len(parts) == 2 and has_vertical_barrier_between(w["x1"] + 3, w["x2"] - 3, w["y1"], w["y2"], v_barriers):
-                vx = next(
-                    (
-                        v[0]
-                        for v in v_barriers
-                        if w["x1"] + 3 <= v[0] <= w["x2"] - 3
-                        and min(w["y2"], v[3]) - max(w["y1"], v[1]) >= 0.4 * w["h"]
-                    ),
-                    0.5 * (w["x1"] + w["x2"]),
-                )
-                cleaned_words.append({**w, "x2": int(vx - 2), "w": max(1, int(vx - 2) - w["x1"]), "text": parts[0]})
-                cleaned_words.append({**w, "x1": int(vx + 2), "w": max(1, w["x2"] - int(vx + 2)), "text": parts[1]})
-                continue
-            if len(parts) == 1 and (txt.startswith("|") or txt.endswith("|")):
-                cleaned_words.append({**w, "text": parts[0]})
-                continue
+        if "|" in txt:
+            cleaned_words.extend(_split_at_pipes(w, txt, v_barriers))
+            continue
         cleaned_words.append(w)
 
     # 2. Group into height-consistent visual lines using median center-Y and median height

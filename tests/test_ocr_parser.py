@@ -79,6 +79,29 @@ class TestOcrParser(unittest.TestCase):
         self.assertIn("Pull side", texts)
         self.assertNotIn("Installation and application A", texts)
 
+    def test_wide_pipe_token_on_rule_splits_cells(self) -> None:
+        # Real JIS scan: Tesseract reads the rule as an 11 px wide '|' that fills the gap between cells
+        words = [_word(210, 1830, 50, 20, "acting"), _word(268, 1826, 11, 29, "|"), _word(282, 1831, 30, 16, "Pull")]
+        v_lines = [[274.7, 1318.8, 274.7, 1852.5]]
+        spans = group_words_into_spans(words, v_lines=v_lines)
+        self.assertEqual([s["text"] for s in spans], ["acting", "Pull"])
+
+    def test_pipe_token_splits_cells_without_vector_rules(self) -> None:
+        # Raster scan with no vector rules at all: the OCR '|' itself is the only trace of the rule
+        words = [_word(411, 1558, 55, 16, "St<50"), _word(474, 1551, 11, 30, "|"), _word(494, 1558, 55, 16, "St=75")]
+        spans = group_words_into_spans(words)
+        self.assertEqual([s["text"] for s in spans], ["St<50", "St=75"])
+
+    def test_word_with_several_embedded_pipes_is_cut_at_each(self) -> None:
+        words = [_word(254, 760, 85, 30, "sizeltem|"), _word(350, 764, 15, 16, "A"), _word(626, 1579, 115, 24, "|30.5|3.5/29|")]
+        spans = group_words_into_spans(words)
+        texts = [s["text"] for s in spans]
+        self.assertIn("sizeltem", texts)
+        self.assertIn("A", texts)
+        self.assertNotIn("sizeltem A", texts)
+        self.assertIn("30.5", texts)
+        self.assertIn("3.5/29", texts)
+
     def test_parse_page_spec(self) -> None:
         self.assertEqual(parse_page_spec("", 4), [1, 2, 3, 4])
         self.assertEqual(parse_page_spec("1,3-5,3", 6), [1, 3, 4, 5])

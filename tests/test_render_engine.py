@@ -17,11 +17,13 @@ SRC_DIR = REPO_ROOT / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from layout_barriers import safe_expand_box  # noqa: E402
 from render_engine import (  # noqa: E402
     FontRegistry,
     _erase_box,
     _reflow_text,
     _sample_ring_and_mode,
+    _single_source_row,
     _wrap_text,
     find_fonts_dir,
     render_page,
@@ -252,6 +254,35 @@ class TestRenderEngine(unittest.TestCase):
         layout = self._render_labels([{"id": "T1", "span_ids": ["S1"], "text": long_vi}], spans, wall_x=330)
         rec = layout["translated"][0]
         self.assertLess(rec["box"][2], 330, "widened box must not cross the wall")
+
+    def test_dimension_label_boxed_in_is_squeezed_instead_of_overflowing(self) -> None:
+        # CAD dimension text between extension lines: no room to widen, so squeeze the condensed face sideways
+        spans = [{"id": "S1", "box": [40, 100, 100, 118], "text": "AB+Stroke", "source": "native", "style": self._style()}]
+        layout = self._render_labels([{"id": "T1", "span_ids": ["S1"], "text": "AB+Hành trình"}], spans, wall_x=104)
+        rec = layout["translated"][0]
+        self.assertEqual(rec["font_family"], "condensed")
+        self.assertGreaterEqual(rec.get("hscale", 1.0), 0.8)
+        self.assertLess(rec.get("hscale", 1.0), 1.0)
+        self.assertFalse(any("OVERFLOW" in w for w in layout["_warnings"]), layout["_warnings"])
+        ink_cols = np.where((layout["_pixels"][95:125, :] < 128).any(axis=0))[0]
+        self.assertLess(int(ink_cols[ink_cols < 104].max()), 104, "squeezed text must stay left of the wall")
+
+    def test_one_row_source_label_is_not_wrapped(self) -> None:
+        self.assertTrue(_single_source_row([[40, 100, 80, 144], [90, 102, 160, 140]]))
+        self.assertFalse(_single_source_row([[40, 100, 160, 120], [40, 126, 160, 146]]))
+
+    def test_widening_ignores_the_anti_aliased_edge_of_its_own_glyph(self) -> None:
+        img = np.full((200, 400), 255, dtype=np.uint8)
+        img[100:118, 140] = 210  # faint halo of the label's last stroke, just outside its OCR box
+        img[:, 250:253] = 20  # real extension line further right
+        box = (40, 100, 140, 118)
+        no_halo = safe_expand_box(box, [], [], [], (400, 200), img_gray=img, bg_lum=255.0, max_pad_x=300, max_pad_y=0)
+        halo = safe_expand_box(
+            box, [], [], [], (400, 200), img_gray=img, bg_lum=255.0, max_pad_x=300, max_pad_y=0, halo_px=2
+        )
+        self.assertEqual(no_halo[2], 140)
+        self.assertGreater(halo[2], 230)
+        self.assertLess(halo[2], 250)
 
     def test_column_of_labels_shares_one_size_and_face(self) -> None:
         texts = ["Dòng ngắn", "Dòng dài vừa đủ nhé", "Vừa phải", "Rất ngắn", "Thêm một dòng"]

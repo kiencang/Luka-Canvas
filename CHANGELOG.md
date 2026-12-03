@@ -2,6 +2,15 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Fixed
+- **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`.
+- **Nhãn kích thước CAD và nhãn đơn dòng ngắn không còn tự xuống dòng hay co quá nhỏ:**
+  - Nhãn ≤32 ký tự, nguồn nằm trên một dòng, không ở trong ô bảng thì không tự ngắt dòng.
+  - Khi mở rộng khung theo nhu cầu, công cụ bỏ qua viền khử răng cưa mờ của chính nét chữ gốc (2px sát mép hộp OCR); trước đây viền này chặn việc mở rộng ngay tại chỗ.
+  - Nếu vẫn phải co dưới `min_size` hoặc bị tràn, chữ font hẹp được nén ngang tối đa còn 80% trước khi giảm cỡ (`hscale` ghi trong `page_XXXX_layout.json`).
+  - Đo trên catalog JIS: `TINY_FONT` 7 → 2, `OVERFLOW` 1 → 0. Bộ 19 trang thử không đổi chỉ số.
+
 ## [0.3.0] - 2026-12-02
 ### Added
 - **Benchmark hồi quy theo phiên bản (dành cho phát triển):** `dev/BENCHMARKS.md` là mục lục bộ benchmark (19 trang thử + catalog AirTAC ACQ 14 trang, lưu ở `no-upload-dev\bench\`), kèm bảng kết quả theo commit và số liệu tóm tắt trong `dev/benchmarks/`.
