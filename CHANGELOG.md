@@ -2,7 +2,7 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-03
 ### Changed
 - **Bộ đo benchmark mới `dev/bench.py` (dành cho phát triển), thay `dev/layout_metrics.py`:**
   - `run` đo một phiên bản mã (cây làm việc hoặc một commit qua worktree tạm) trên dữ liệu vào đóng băng, theo 4 tầng:
