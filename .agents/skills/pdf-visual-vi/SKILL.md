@@ -13,7 +13,7 @@ Quy trình 4 bước tự động hoàn toàn (người dùng **không cần gõ
 > **Môi trường agent:** Quy trình dưới đây viết trung lập, không gắn với agent cụ thể — các cụm "đọc trọn 1 lần", "đọc theo từng đoạn", "mở xem song song", "ghi tệp tạm" nghĩa là dùng công cụ tương ứng của agent đang chạy. **Nếu ngữ cảnh có khối `<user_information>` chứa `App Data Directory` / `Artifact Directory Path` (hoặc `appDataDir` ở bản cũ — môi trường Antigravity), đọc thêm [antigravity.md](../../adapters/antigravity.md) ngay trong lượt Bước 1** — tệp này mô tả cách lấy PDF người dùng tải lên khung chat, quy ước tên tệp tạm và cách ánh xạ sang công cụ của Antigravity.
 
 ## Bước 1: Chuẩn bị trang, văn bản tổng quan & bảng tọa độ gọn (`tools\prepare_pdf.ps1`)
-> **Tối ưu song song:** Ngay trong lượt Bước 1, chạy **đồng thời** lệnh chuẩn bị dưới đây và đọc **trọn 1 lần** [si_visual_translation.md](./si_visual_translation.md) (~154 dòng / ~17 KB — đọc toàn bộ trong một lần, không chia đoạn).
+> **Tối ưu song song:** Ngay trong lượt Bước 1, chạy **đồng thời** lệnh chuẩn bị dưới đây và đọc **trọn 1 lần** [si_visual_translation.md](./si_visual_translation.md) (~180 dòng / ~23 KB — đọc toàn bộ trong một lần, không chia đoạn).
 
 Chọn 1 trong 2 cách tùy cách người dùng cung cấp tệp PDF:
 
