@@ -61,6 +61,7 @@ Không đa dạng hóa tùy tiện các thuật ngữ chuyên ngành hoặc đ�
 - **Định dạng số, đơn vị & ký hiệu:**
   - **Trong văn xuôi thông thường** (báo cáo, sách, bài báo): ưu tiên định dạng Việt tự nhiên (ngày `DD/MM/YYYY`, tiền tệ sau số; với đơn vị hệ Anh như `lbs`/`inches`/`°F` trong văn xuôi không chật khung, có thể kèm quy đổi trong ngoặc nếu hữu ích).
   - **Trong bảng thông số kỹ thuật, catalog, bản vẽ CAD & công thức:** **GIỮ NGUYÊN** dấu thập phân gốc (`.`), mã hiệu, đơn vị chuẩn (`MPa`, `mm²`, `N·m`, `°C`, `µm`) và các ký hiệu `≤`, `≥`, `±`, `Φ`, `Ø`, `①–⑩` (bộ render tự fallback từng ký tự thiếu sang `DejaVuSans`) để không gây lệch với các ô số liệu gốc được giữ nguyên trên ảnh.
+  - **Trang scan:** prepare tự sửa ký hiệu đường kính bị OCR đọc thành `®`/`©` (`Thru.hole:®5.2` → `Thru.hole:Ø5.2`) và tự tách số khoanh tròn dính đầu nhãn (`①Model` bị đọc thành `®Model`) thành vùng chữ riêng, giữ nguyên ảnh gốc. Nhãn đã tách chỉ còn chữ (`Model`): dịch nhãn đó thôi, **không** thêm lại `①` vào bản dịch, vì số gốc vẫn hiện trên ảnh. Nếu vùng chữ vẫn còn `®`/`@` dính đầu nhãn (OCR cắt lệch vòng số), hãy xem ảnh preview và viết đúng số khoanh tròn.
 - **Trích dẫn & Danh mục tham khảo (`References`):** `(Smith et al., 2021)` → `(Smith và cộng sự, 2021)`; `Figure/Fig.` → `Hình`, `Table` → `Bảng`, `Equation/Eq.` → `Phương trình`. Trong mục `References`, **không dịch** tên tác giả, năm, tên bài báo/tạp chí, DOI/ISBN/URL; chỉ dịch ghi chú bổ sung của tác giả (nếu có).
 
 ---

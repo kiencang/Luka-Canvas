@@ -2,6 +2,11 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Fixed
+- **Ký hiệu đường kính trên trang scan không còn bị đọc thành `®`/`©`:** bộ OCR tiếng Anh không có ký tự `Ø`, nên `Thru.hole:Ø5.2` bị đọc thành `Thru.hole:®5.2` và `Ø32~Ø100` thành `®32~d100`; ký hiệu sai lọt sang bản dịch. Prepare nay đổi `®`/`©` đứng trước số hoặc mã kích thước (`ØCD`, `8-ØJ`) thành `Ø`, và sửa đầu trên của khoảng đường kính khi `Ø` bị đọc thành `0`/`d`/`%`/`»`, hoặc thành `9` nếu số đọc ra vô lý (`Ø32~9100` → `Ø32~Ø100`). Ký hiệu bản quyền (`© Festo`, `©2020`) và nhãn hiệu (`FESTO®`) giữ nguyên. Bộ `core`: 67 vùng chữ JIS và 3 vùng AirTAC p9 được sửa.
+- **Số khoanh tròn dính đầu nhãn được tách riêng và giữ nguyên ảnh gốc:** OCR đọc `①Model`, `④Magnet` thành `®Model`, `@®Magnet`, nên người dịch phải nhìn ảnh để đoán số, còn bộ vẽ xóa số gốc rồi vẽ lại. Prepare nay cắt riêng phần số tại khe trắng ngay sau vòng tròn. Chỉ cắt khi glyph đầu rộng xấp xỉ bằng chiều cao, tức đúng là một vòng tròn, và luôn chỉ cắt một vòng, kể cả khi OCR trả về hai ký hiệu. Phần số thành vùng chữ mã (`keep_ink`) mà bộ vẽ luôn giữ; nhãn chỉ còn chữ để dịch. Bộ `core`: JIS cắt 25/26 nhãn số khoanh tròn (nhãn còn lại có khung OCR chỉ bắt được nửa vòng, giữ như cũ). Nhãn `③Stroke` ở JIS p2, trước đây chưa dịch được, nay nhận quy tắc lặp. Vùng chữ chạy qua đường kẻ bảng giảm từ 198 xuống 195.
+
 ## [0.5.0] - 2026-12-03
 ### Fixed
 - **Dòng chữ gốc chạy qua đường kẻ bảng được tách theo ô:** một số PDF ghi chữ của hai ô liền nhau thành một dòng (`size(mm) size(mm)` ở AirTAC p3), nên bản dịch bị vẽ đè qua đường kẻ. Prepare nay tách dòng tại đường kẻ dọc khi đường kẻ đi qua khe giữa hai ký tự và có mực đậm suốt chiều cao dòng. Đường phân cách trắng hoặc vô hình mà PDF cũng chứa không bao giờ làm tách dòng. Bộ `core`: AirTAC p3 vùng bắt buộc bị mất chữ 1 → 0 (sửa lỗi mở cuối của AirTAC), Misumi p2 tách 3 tiêu đề khỏi nhãn đóng khung `Table 1`/`Table 2`; 0 dòng bị tách trên 18 trang `native` và 22 trang JHF.

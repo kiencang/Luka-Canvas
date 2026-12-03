@@ -263,7 +263,13 @@ def _remap_translations(src_wd: Path, wd: Path) -> dict[int, dict[str, int]]:
         exact = {(tuple(s["box"]), s["text"]): s["id"] for s in old.values()}
         claims: dict[str, tuple[int, int]] = {}  # new span id -> (item index, overlap)
         rank: dict[str, tuple[int, int, int]] = {}  # new span id -> position of its best old span in the item
+        marked: set[int] = set()  # items whose old span lost its circled item number to a kept marker span
         for s in new:
+            if s.get("keep_ink"):
+                # a marker cut off a label is a code a translator never sees (omitted from the AI view): the printed
+                # number stays on the image, so the frozen text drops the number it had copied ("①Kiểu" -> "Kiểu")
+                marked.update(owner[i] for i, o in old.items() if i in owner and _overlap(s["box"], o["box"]) > 0)
+                continue
             hit = exact.get((tuple(s["box"]), s["text"]))
             if hit is not None:
                 if hit in owner:
@@ -297,7 +303,8 @@ def _remap_translations(src_wd: Path, wd: Path) -> dict[int, dict[str, int]]:
             b = _norm_text([s["text"] for s in mine])
             if difflib.SequenceMatcher(None, a, b).ratio() < 0.8:
                 changed += 1
-            items.append({**item, "span_ids": [s["id"] for s in mine]})
+            text = re.sub(r"^[①-⑳]\s?", "", item["text"]) if idx in marked else item["text"]
+            items.append({**item, "text": text, "span_ids": [s["id"] for s in mine]})
         (wd / "translations" / tf.name).write_text(
             json.dumps({**tr, "items": items}, ensure_ascii=False, indent=1), encoding="utf-8")
         stats[page] = {"remap_lost": lost, "remap_changed": changed}

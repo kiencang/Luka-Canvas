@@ -305,14 +305,44 @@ def group_words_into_spans(
     return spans
 
 
+# Tesseract's English model has no "Ø": it reads the diameter sign as "®" or "©" ("Thru.hole:®5.2", "®CD").
+# (not a copyright year: "©2020")
+_DIAMETER_BEFORE_NUMBER = re.compile(r"[®©](?=\d)(?!(?:19|20)\d\d(?!\d))")
+# the upper end of a diameter range loses its sign to a look-alike: "Ø32~0100", "Ø32~d100", "Ø12~»25"
+_DIAMETER_RANGE_END = re.compile(r"(Ø\d+(?:\.\d+)?\s?[~\-/]\s?)[0d%»®©](?=\d{2})")
+_DIAMETER_RANGE_NINE = re.compile(r"(Ø(\d+(?:\.\d+)?)\s?[~\-/]\s?)(9)(\d{2,3})(?![\d.])")
+# a dimension letter code ("ØCD", "8-ØJ"); a circled item number glued to a word ("①Model" read as "®Model") stays
+_DIAMETER_BEFORE_CODE = re.compile(r"(?<![A-Za-z])[®©](?=[A-Z]{1,3}(?![A-Za-z]))")
+
+
+def fix_diameter_misreads(text: str) -> str:
+    """Restore the diameter sign OCR read as a look-alike symbol."""
+    if not any(ch in text for ch in "®©Ø"):
+        return text
+    text = _DIAMETER_BEFORE_NUMBER.sub("Ø", text)
+    text = _DIAMETER_BEFORE_CODE.sub("Ø", text)
+    text = _DIAMETER_RANGE_END.sub(lambda m: m.group(1) + "Ø", text)
+    return _DIAMETER_RANGE_NINE.sub(_nine_as_diameter, text)
+
+
+def _nine_as_diameter(m: re.Match[str]) -> str:
+    # "Ø32~9100": the sign of the upper end read as "9". Only when the "9" makes the range absurd (more than 20x
+    # its lower end) and the rest is still a larger size: "Ø12~925" -> "Ø12~Ø25", but "Ø10~95" stays.
+    low, rest = float(m.group(2)), int(m.group(4))
+    if rest > low and int("9" + m.group(4)) > 20 * low:
+        return f"{m.group(1)}Ø{m.group(4)}"
+    return m.group(0)
+
+
 def _finalize_span(cur: dict[str, Any]) -> dict[str, Any]:
     confs = cur["confs"]
     avg_conf = round(sum(confs) / max(1, len(confs)), 1)
+    text = fix_diameter_misreads(cur["text"])
     return {
         "box": [int(cur["x1"]), int(cur["y1"]), int(cur["x2"]), int(cur["y2"])],
-        "text": cur["text"],
+        "text": text,
         "conf": avg_conf,
-        "likely_keep": is_likely_keep(cur["text"]),
+        "likely_keep": is_likely_keep(text),
         # Per-word boxes for page-level style estimation (dropped before spans JSON is written)
         "words": [[int(v) for v in wd[:4]] + [wd[4]] for wd in cur["words"]],
     }

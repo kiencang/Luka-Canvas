@@ -1210,6 +1210,7 @@ def render_page(
             any(ch.isalnum() for ch in (sp.get("text") or ""))
             or len((sp.get("text") or "").strip()) >= 3
             or sp.get("split_from")  # code part cut off a label ("③" read as "®@"): never erase it
+            or sp.get("keep_ink")  # circled item number prepare cut off the label it was glued to
         )
     ]
 

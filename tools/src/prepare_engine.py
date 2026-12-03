@@ -16,6 +16,7 @@ import numpy as np
 import pymupdf
 from PIL import Image
 
+from item_markers import MARKER_PREFIX, split_item_markers
 from layerless_text import ocr_layerless_text
 from layout_barriers import extract_vector_barriers
 from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
@@ -721,6 +722,9 @@ def prepare_pdf(
     manifest_pages: list[dict[str, Any]] = []
     for st_idx, st in enumerate(staged):
         spans, mode, ocr_warning = built[st_idx]
+        if any(sp.get("source") == "ocr" and MARKER_PREFIX.match(sp.get("text") or "") for sp in spans):
+            with Image.open(st["png_path"]) as im_p:
+                spans = split_item_markers(spans, np.asarray(im_p.convert("L"), dtype=np.float32))
         spans.sort(key=lambda s: (s["box"][1] // 16, s["box"][0]))
         for s_idx, sp in enumerate(spans, start=1):
             sp["id"] = f"S{s_idx}"

@@ -10,7 +10,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from ocr_parser import group_words_into_spans, is_likely_keep, parse_tsv_words  # noqa: E402
+from ocr_parser import fix_diameter_misreads, group_words_into_spans, is_likely_keep, parse_tsv_words  # noqa: E402
 from prepare_engine import parse_page_spec  # noqa: E402
 
 
@@ -111,6 +111,32 @@ class TestOcrParser(unittest.TestCase):
             parse_page_spec("4-2", 5)
         with self.assertRaises(ValueError):
             parse_page_spec("7", 5)
+
+
+class TestDiameterMisreads(unittest.TestCase):
+    def test_look_alikes_of_the_diameter_sign_are_restored(self) -> None:
+        cases = {
+            "M6x1.0 Thru.hole:®5.2": "M6x1.0 Thru.hole:Ø5.2",
+            "No(®12, 16)": "No(Ø12, 16)",
+            "(Bore size: ®32~d100, Stroke<100)": "(Bore size: Ø32~Ø100, Stroke<100)",
+            "©32-0100(Stroke": "Ø32-Ø100(Stroke",
+            "®20/025": "Ø20/Ø25",
+            "®32~9100(Stroke": "Ø32~Ø100(Stroke",
+            "®12~925": "Ø12~Ø25",
+            "8-®J": "8-ØJ",
+            "®CD": "ØCD",
+        }
+        for raw, fixed in cases.items():
+            self.assertEqual(fix_diameter_misreads(raw), fixed)
+
+    def test_other_uses_of_the_symbols_stay(self) -> None:
+        for text in ["®Rod type", "@Bore size", "FESTO® cylinders", "Copyright ©2020", "© Festo AG", "0.5~0100", "Ø10~95",
+                     "Ø50~990"]:
+            self.assertEqual(fix_diameter_misreads(text), text)
+
+    def test_grouped_spans_carry_the_fixed_text(self) -> None:
+        words = [{"x1": 10, "y1": 10, "x2": 90, "y2": 30, "w": 80, "h": 20, "conf": 90.0, "text": "Thru.hole:®3.4"}]
+        self.assertEqual(group_words_into_spans(words)[0]["text"], "Thru.hole:Ø3.4")
 
 
 if __name__ == "__main__":
