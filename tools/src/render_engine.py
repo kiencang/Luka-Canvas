@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
-from repeat_rules import expand_repeat_rules, merge_rules
+from repeat_rules import expand_repeat_rules, merge_rules, split_embedded_labels
 from span_quality import searchable_untouched, untranslated_hints
 
 
@@ -1100,7 +1100,18 @@ def render_page(
                 explicit_claims.update(
                     sid for sid, sp in spans_by_id.items() if _box_coverage(sp["box"], cover) >= _BOX_CLAIM_COVERAGE  # type: ignore[arg-type]
                 )
-        items_raw += expand_repeat_rules(rules, list(spans_by_id.values()), explicit_claims)
+        rp_items = expand_repeat_rules(rules, list(spans_by_id.values()), explicit_claims)
+        rp_claims = explicit_claims | {sid for it in rp_items for sid in it["span_ids"]}
+        # A label inside a longer span ("M4x0.7 Thru.hole:Φ3.4"): replace that span by prefix / label / suffix
+        # sub-spans so only the label is erased and the codes around it keep their pixels and searchable text.
+        splits, embedded = split_embedded_labels(
+            rules, list(spans_by_id.values()), rp_claims, img_gray, first_index=len(rp_items) + 1
+        )
+        if splits:
+            spans_by_id = {
+                k.get("id"): k for sid, sp in spans_by_id.items() for k in splits.get(sid, [sp])
+            }
+        items_raw += rp_items + embedded
 
     # Step 1: Resolve all item base boxes and identify untouched spans as neighbor barriers
     claimed_span_ids: set[str] = set()
@@ -1191,7 +1202,11 @@ def render_page(
         tuple(sp["box"])
         for sid, sp in spans_by_id.items()
         if sid not in claimed_span_ids
-        and (any(ch.isalnum() for ch in (sp.get("text") or "")) or len((sp.get("text") or "").strip()) >= 3)
+        and (
+            any(ch.isalnum() for ch in (sp.get("text") or ""))
+            or len((sp.get("text") or "").strip()) >= 3
+            or sp.get("split_from")  # code part cut off a label ("③" read as "®@"): never erase it
+        )
     ]
 
     # Step 2: Resolve final boxes (closed & open-side table cells, or RGB barrier-safe expansion)

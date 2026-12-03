@@ -73,7 +73,7 @@ Mỗi trang được đo 4 tầng. "Hướng": ↓ thấp hơn là tốt, ↑ ca
 | render | `outside_changed_px` | điểm ảnh bị đổi **ngoài mọi khung dịch** (+4px): phần trang không dịch phải giữ nguyên | ↓ | 50 |
 | pdf | `pdf_chars`, `pdf_nul`, `pdf_pipes` | ký tự trong lớp chữ tìm kiếm, ký tự NUL, `\|` lọt vào | –, ↓, ↓ | 0 |
 | prepare | `required` | số vùng trong đáp án | – | |
-| prepare | `required_unspanned` | vùng đáp án mà các vùng chữ nằm trong nó **không đọc ra được** ≥70% số từ (chấp nhận lỗi OCR nhẹ, từ dính liền): prepare bỏ sót, gộp ô, hoặc ra chữ rác | ↓ | 0 |
+| prepare | `required_unspanned` | vùng đáp án mà các vùng chữ nằm trong nó (hoặc vùng chữ chứa nó, từ `r3`) **không đọc ra được** ≥70% số từ (chấp nhận lỗi OCR nhẹ, từ dính liền): prepare bỏ sót hoặc ra chữ rác. Ô bị gộp vẫn đọc được chữ nên đo bằng `rule_crossing_spans` | ↓ | 0 |
 | render | `required_uncovered` | vùng đáp án bị các khung đã dịch phủ **dưới 50%**: chữ tiếng Anh còn nguyên trên ảnh | ↓ | 0 |
 | e2e | `remap_lost` | (chỉ `--e2e`) mục đóng băng không còn vùng chữ mới nào để gắn vào: bị bỏ, chữ Anh ở đó còn nguyên | ↓ | 0 |
 | e2e | `remap_changed` | (chỉ `--e2e`) mục mà vùng chữ mới đọc ra khác chữ cũ (tỉ lệ < 0.8): prepare đã tách, gộp hoặc đọc lại chữ đó | ↓ | 0 |
@@ -93,7 +93,7 @@ Giới hạn đã biết của các chỉ số:
 
 ## 4. Kiểm tra đạt/không đạt (`dev\bench_expectations.json`)
 
-Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
+Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu; mục phải cách điểm tối đa 40px, cùng chữ ở chỗ khác không tính), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
 
 **Lỗi đang mở** ghi thành kiểm tra có `"xfail": true` (note bắt đầu bằng `MỞ:`). Chúng được báo `XFAIL` và không tính là hỏng. Khi một bản sửa làm kiểm tra đó đạt, `run`/`compare` báo **XPASS**: đó là bằng chứng đã sửa được lỗi. Sau đó bỏ cờ `xfail` để nó thành kiểm tra chặn hồi quy.
 
@@ -105,7 +105,8 @@ Cách lập (đã làm cho 23 trang, 1235 vùng; làm lại như vậy khi thêm
 1. `python dev\bench.py seed-required <thư mục>`: tạo bản nháp từ bản dịch đã kiểm tra. Mỗi mục thành một vùng, mỗi vùng khớp `repeat` thành một vùng; mục `box` thủ công để trống chữ (`todo`).
 2. Điền chữ tiếng Anh **đúng** (không chép chữ OCR rác) cho mọi vùng `todo` và mọi vùng gieo từ chữ rác.
 3. Rà các vùng chữ trong `page_XXXX_ai.txt` chưa được phủ và **xem ảnh trang** để thêm chữ bị sót hoàn toàn (nhãn không có trong lớp chữ, nhãn chéo, chữ trong icon). Không đưa vào: mã, ký hiệu, số, đơn vị, logo, chữ in trên thân sản phẩm.
-4. Sửa đáp án là đổi dữ liệu: tăng `tag` của bộ và chạy lại mốc cho cả mã cũ lẫn mã mới.
+4. Khung vùng đáp án ôm **đúng chữ cần dịch**, không phải cả vùng chữ chứa nó. Ví dụ `Thru.hole` trong `M4x0.7 Thru.hole:Φ3.4` chỉ lấy khung của `Thru.hole`, nếu không bản dịch đúng vẫn bị tính là phủ dưới 50%. Đã sửa 36 vùng như vậy ở `r3`, kiểm bằng ảnh vẽ khung lên trang gốc.
+5. Sửa đáp án là đổi dữ liệu: tăng `tag` của bộ và chạy lại mốc cho cả mã cũ lẫn mã mới.
 
 ## 5. Quy trình bắt buộc khi sửa `tools\src\`
 
@@ -132,9 +133,24 @@ Khi buộc phải đổi dữ liệu vào (prepare mới làm đổi ID vùng ch
 
 ## 7. Kết quả chính thức (bộ đo `dev\bench.py`)
 
-### 7.0 Mốc hiện hành: `core-r2` (dữ liệu `core` + đáp án 1235 vùng)
+### 7.0a Mốc hiện hành: `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
 
-Từ đây so mọi thay đổi với `core-r2_<HEAD>`. Engine của 5b93e28 giống hệt 690842b (chỉ khác `dev/` và README).
+Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc giống hệt 690842b.
+
+| Kết quả | shrunk | OVERFLOW | TINY | outside_px | untranslated | required_unspanned | required_uncovered | Kiểm tra | Lỗi mở (xfail) |
+| :-- | --: | --: | --: | --: | --: | --: | --: | :-: | :-: |
+| `core-r3_dd6b5f1` (v0.3.0) | 12 | 1 | 15 | 131 | 43 | 37 | 57 | 9/12 | 12 còn hỏng |
+| `core-r3_c1a82bc` | 8 | 0 | 5 | 114 | 43 | 37 | 55 | 12/12 | 12 còn hỏng |
+| ứng viên: nhãn nằm trong vùng chữ (`scratch\core-r3_c1a82bc-dirty`) | 8 | 0 | 5 | 114 | 31 | 37 | **17** | 16/16 | 12 còn hỏng |
+
+- `required_unspanned` 41 (r2) → 37 (r3) chỉ do cách tính mới (vùng chữ chứa vùng đáp án cũng được đọc): Misumi 6 → 3 (ô gộp vẫn đọc được chữ), NASA p54 9 → 8.
+- Ứng viên so với `core-r3_c1a82bc`: 10 trang JIS đổi ảnh, 14 chỉ số tốt lên, 0 xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. Bộ `native` không đổi điểm ảnh nào. Đã xem mọi ảnh ghép: 39 nhãn được tách (36 `Thru.hole`, 3 `Stroke≤100`/`Stroke>100`), mã và số giữ nguyên; `NO.` → `STT`, `Without`+`magnet` → `Không nam châm`, `CB: CBtype` → `CB: Loại CB`.
+- Lần chạy thử đầu làm render JIS chậm 27 → 41 giây (khớp lỏng dựng lại biểu thức cho từng cặp khóa–vùng chữ); đã sửa bằng bộ nhớ đệm, `compare` hết báo `SLOWER`.
+- 10 vùng JIS còn tiếng Anh: 4 do OCR đọc sai (`AB+8troke`, `AtStroke`, `Bore sizelltem,`, `magne`), 5 chưa có quy tắc dịch trong dữ liệu đóng băng (`F+Stroke+Adjustable…`), 1 chủ ý không tách (`Thru.hole:Φ6.8` OCR sót `Φ`).
+
+### 7.0 Mốc `core-r2` (dữ liệu `core` + đáp án 1235 vùng)
+
+Mốc này dùng tới khi có `core-r3`. Engine của 5b93e28 giống hệt 690842b (chỉ khác `dev/` và README).
 
 | Kết quả | rule_cross | shrunk | spread | OVERFLOW | TINY | outside_px | required_unspanned | required_uncovered | Kiểm tra | Lỗi mở (xfail) |
 | :-- | --: | --: | --: | --: | --: | --: | --: | --: | :-: | :-: |

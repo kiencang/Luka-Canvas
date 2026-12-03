@@ -29,8 +29,14 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
   - Hai chỉ số mới: `remap_lost` (mục không còn vùng chữ để gắn) và `remap_changed` (vùng chữ mới đọc khác chữ cũ).
   - Mỗi lần chạy ghi thời gian prepare/render/build-pdf theo tài liệu. `compare` báo `SLOWER` khi chậm hơn 1,5 lần và hơn 5 giây trên cùng máy.
   - Mốc mới: `core-r2_5f1400e`, `core-r2_5f1400e_e2e`, `core-r2_dd6b5f1_e2e`.
+- **Đáp án `r3` (dành cho phát triển):** 36 vùng đáp án JIS được siết từ khung cả vùng chữ về khung của riêng nhãn (`Thru.hole` trong `M4x0.7 Thru.hole:Φ3.4`). `required_unspanned` tính cả vùng chữ chứa vùng đáp án. Kiểm tra `item_min_size` chỉ nhận mục cách điểm `near` tối đa 40px. Mốc mới: `core-r3_c1a82bc`, `core-r3_dd6b5f1`, `core-r3_c1a82bc_prep`.
 
 ### Fixed
+- **Quy tắc `repeat` dịch được nhãn nằm giữa mã và số, và chịu được lỗi OCR nhẹ:**
+  - Nhãn nằm trong một vùng chữ dài như `M4x0.7 Thru.hole:Φ3.4` hay `Stroke≤100` nay được dịch. Công cụ cắt vùng chữ thành phần trước / nhãn / phần sau tại khe trắng giữa các ký tự trên ảnh, nên chỉ phần nhãn bị xóa và vẽ lại; mã và số giữ nguyên điểm ảnh gốc và vẫn nằm trong lớp chữ tìm kiếm.
+  - Công cụ chỉ cắt khi an toàn: phần còn lại không có từ tiếng Anh khác (không dịch nửa vời `F+Stroke+Adjustable`), nhãn ngăn với mã bằng dấu cách hoặc dấu phân cách, số nét trong phần xóa không vượt số ký tự của khóa (OCR đọc thiếu `Φ` hay chữ số thì bỏ qua), và chỗ trống đủ cho bản dịch.
+  - Khóa khớp cả khi OCR thiếu/thừa dấu cách hoặc mất dấu chấm (`CB: CBtype`, `Thruhole`); khớp chính xác luôn được thử trước. Khóa một dòng khớp cả các vùng chữ liền nhau trên một dòng (`Without` + `magnet`).
+  - Bộ `core` (đáp án `r3`): vùng chữ tiếng Anh còn trên ảnh 55 → 17, vùng chữ chưa dịch 43 → 31; không chỉ số nào xấu đi, bộ `native` không đổi điểm ảnh nào.
 - **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`. Prepare lại cả 14 trang JIS: vùng chữ chứa `|` 56 → 0, ký tự `|` lọt vào lớp chữ PDF 20 → 0, mục `box` thủ công 18 → 16, và tiêu đề bảng trước bị bỏ sót (`Bore size\Item`) nay được quy tắc `repeat` dịch tự động.
 - **Nhãn kích thước CAD và nhãn đơn dòng ngắn không còn tự xuống dòng hay co quá nhỏ:**
   - Nhãn ≤32 ký tự, nguồn nằm trên một dòng, không ở trong ô bảng thì không tự ngắt dòng.

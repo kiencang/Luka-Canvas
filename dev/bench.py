@@ -58,10 +58,12 @@ SUITES: dict[str, dict[str, Any]] = {
     "native": {"base": BENCH / "suite-multi", "dirs": ["t01", "t02", "t04", "t05", "t07", "t09"]},
     # tag = data version (inputs + ground truth); bump it when either changes so result names never collide.
     # r2 (2026-12-03): ground truth in required/ added.
-    "jis": {"base": BENCH / "jis-acq", "dirs": ["work_690842b"], "tag": "r2"},
+    # r3 (2026-12-03): 36 JIS label regions tightened from the whole span to the label ("Thru.hole" inside
+    # "M4x0.7 Thru.hole:Φ3.4"); required_unspanned also reads the span that holds a region.
+    "jis": {"base": BENCH / "jis-acq", "dirs": ["work_690842b"], "tag": "r3"},
     # Main suite since 2026-12-03: complex technical pages only (outlined-vector CAD, dense tables,
     # scans with old OCR layers, rotated chart labels). See dev/BENCHMARKS.md §2.
-    "core": {"tag": "r2", "paths": {
+    "core": {"tag": "r3", "paths": {
         "jis": BENCH / "jis-acq" / "work_690842b",
         "airtac": BENCH / "suite-core" / "airtac",
         "misumi": BENCH / "suite-core" / "misumi",
@@ -201,10 +203,12 @@ def _inside(span_box: list[int], region: list[int], frac: float = 0.5) -> bool:
 
 
 def _required_unspanned(spans: list[dict[str, Any]], regions: list[dict[str, Any]]) -> int:
-    """Prepare recall: regions whose English text is not readable from the spans that lie inside them."""
+    """Prepare recall: regions whose English text is not readable from the spans that lie inside them (or from the
+    span that holds the region: a label inside "M4x0.7 Thru.hole:Φ3.4")."""
     missed = 0
     for r in regions:
-        inside = sorted((s for s in spans if _inside(s["box"], r["box"])), key=lambda s: (s["box"][1], s["box"][0]))
+        inside = sorted((s for s in spans if _inside(s["box"], r["box"]) or _inside(r["box"], s["box"])),
+                        key=lambda s: (s["box"][1], s["box"][0]))
         if not _text_found(r["text"], [s["text"] for s in inside]):
             missed += 1
     return missed
@@ -437,6 +441,10 @@ def _check(exp: dict[str, Any], wd: Path, page: int, row: dict[str, Any]) -> tup
         if not cands:
             return False, f"no item with text {exp['text']!r}"
         best = min(cands, key=lambda r: abs((r["box"][0] + r["box"][2]) / 2 - px) + abs((r["box"][1] + r["box"][3]) / 2 - py))
+        x1, y1, x2, y2 = best["box"]
+        gap = max(0, x1 - px, px - x2) + max(0, y1 - py, py - y2)
+        if gap > 40:  # the same text elsewhere on the page does not count
+            return False, f"no {exp['text']!r} item within 40 px of {exp['near']} (nearest is {gap:.0f} px away)"
         ok = best["size_px"] >= exp["min"]
         return ok, f"{exp['text']!r} drawn at {best['size_px']}px (min {exp['min']})"
     if kind == "max_metric":

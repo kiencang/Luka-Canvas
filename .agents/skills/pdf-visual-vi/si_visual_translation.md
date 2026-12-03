@@ -146,6 +146,8 @@ Các mã `S...` là **ID gốc duy nhất trong trang** của `page_XXXX_spans.j
   ```
   - **Khóa** là chữ gốc đúng như trong `page_XXXX_ai.txt` (không phân biệt số khoảng trắng, có phân biệt hoa/thường). Khóa nhiều dòng (`\n`) khớp các vùng chữ **xếp chồng trong cùng một ô** theo đúng thứ tự dòng, không khớp các dòng ở ô khác.
   - **Giá trị** là chuỗi dịch hoặc đối tượng có `text` cùng mọi thuộc tính của mục (`bold`, `align`, `valign`, `size`, `min_size`, `color`, `bg_mode`, `expand`, `paragraph`, `justify`). Nên **không** gõ `\n` trong chuỗi dịch của ô bảng để công cụ tự ngắt theo bề rộng ô.
+  - Khóa **chịu lỗi OCR nhẹ**: thiếu/thừa dấu cách hoặc mất dấu chấm vẫn khớp (`CB: CB type` khớp `CB: CBtype`, `Thru.hole` khớp `Thruhole`); khớp chính xác luôn được ưu tiên. Khóa một dòng có dấu cách cũng khớp **hai–bốn vùng chữ liền nhau trên cùng dòng** (`Without` + `magnet`).
+  - **Nhãn nằm giữa mã và số trong một vùng chữ** (`M4x0.7 Thru.hole:Φ3.4`, `Stroke≤100`): chỉ cần quy tắc cho nhãn (`"Thru.hole": "Lỗ xuyên"`). Công cụ tự cắt riêng phần nhãn tại khe trắng giữa các ký tự, mã và số giữ nguyên ảnh gốc. Công cụ bỏ qua (giữ nguyên tiếng Anh) khi phần còn lại có từ tiếng Anh khác, khi nhãn dính liền chữ số/ngoặc, hoặc khi không cắt được an toàn; những chỗ đó vẫn hiện trong `UNTRANSLATED_HINT`, hãy viết mục riêng nếu cần.
   - Mục tường minh trong `items` luôn thắng `repeat`; quy tắc dài (nhiều dòng) được thử trước quy tắc ngắn.
   - Quy tắc dùng chung nhiều trang đặt trong **`work\repeat.json`** (đối tượng `{"khóa": giá trị}`); quy tắc trong tệp trang thắng khi trùng khóa. Trang chỉ có quy tắc lặp vẫn phải có tệp `page_XXXX.json` (có thể `{"page": N, "items": []}`).
   - Lỗi `ERROR: ... (INVALID_REPEAT)` nghĩa là khóa/giá trị rỗng hoặc sai kiểu.
