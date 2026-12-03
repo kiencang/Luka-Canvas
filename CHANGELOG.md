@@ -2,6 +2,20 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Fixed
+- **Đọc được nhãn chữ dọc trên trang scan:**
+  - Trước đây chỉ OCR theo dòng ngang. Nhãn trục biểu đồ, chú thích chạy dọc mép hình và chữ dọc trên bản vẽ bị bỏ sót, hoặc lớp OCR cũ của bản scan đọc thành rác (`v Z`, `CcE4`).
+  - "Trang scan" gồm trang được OCR, và trang có lớp chữ ẩn phủ trên ảnh scan. Trên các trang này, công cụ đọc chữ dọc theo ba bước:
+    - Bộ phát hiện chữ dọc bằng xử lý ảnh (khoảng 0,3 giây/trang) tìm nét chữ xếp thành vệt dọc dài mà vệt ngang ngắn. Cột số trong bảng bị loại vì giữa các hàng có dòng trống.
+    - Các vùng ứng viên, xoay đứng, được ghép thành một ảnh và OCR một lần cho mỗi chiều xoay (90° là chữ đọc từ dưới lên, 270° là chữ đọc từ trên xuống).
+    - Chỉ chiều xoay nào đọc ra từ thật mới OCR lại cả trang xoay để đọc chính xác. Trang không có chữ dọc chỉ tốn bước rẻ.
+  - Chỉ giữ dòng có độ tin cậy ≥80 và có từ thật. Chữ ngang của trang mà Tesseract tự xoay về bị loại theo từng từ.
+  - Vùng chữ rác nằm dưới nhãn dọc mới được bỏ; vùng chữ đã đọc đúng thì giữ nguyên.
+  - Khi dịch nhãn dọc lấy từ OCR, khung được nới theo bề ngang dòng (tối đa 30% bề dày) như khung của chữ gốc trong PDF, vì khung OCR chỉ ôm sát chữ in hoa. Trên nền scan lấm tấm, chỉ mực đậm mới chặn việc nới. Nhờ vậy chữ tiếng Việt có dấu không bị co nhỏ: trên NASA p54, cỡ chữ nhãn trục tăng từ 28–35px lên 43–55px, bằng chữ gốc.
+  - Bộ `core`: vùng bắt buộc mà prepare không đọc được chữ 37 → 30, không kiểm tra nào hồi quy. Prepare JIS 72 → 81 giây; tài liệu không có chữ dọc gần như không chậm thêm, trang biểu đồ có nhãn dọc thêm khoảng 4–7 giây.
+  - Ví dụ: NASA p54 đọc được đủ các nhãn trục và vùng chú thích dọc (`BEARING SPEED FACTOR…`, `REGION OF POSSIBLE SURFACE DISTRESS WITH BULK SLIDING`), chỉ còn sót 3 nhãn chéo khoảng 40°; JIS p11 đọc thêm nhãn trục `Allowable lateral load…` và `Load mass(kg)`.
+
 ## [0.4.0] - 2026-12-03
 ### Changed
 - **Bộ đo benchmark mới `dev/bench.py` (dành cho phát triển), thay `dev/layout_metrics.py`:**

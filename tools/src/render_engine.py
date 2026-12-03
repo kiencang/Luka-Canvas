@@ -1122,6 +1122,7 @@ def render_page(
         if not text.strip():
             continue
         span_ids = raw.get("span_ids")
+        ocr_tight = False
         explicit_box = raw.get("box")
 
         inherited_style: dict[str, Any] = {}
@@ -1156,6 +1157,8 @@ def render_page(
             )
             orig_pitch = _estimate_orig_line_pitch(ref_spans)
             inherited_style = _inherit_group_style(ref_spans)
+            # OCR boxes hug the glyphs (cap height), unlike native boxes that span the full line height.
+            ocr_tight = all(s.get("source") == "ocr" for s in ref_spans)
         elif explicit_box and len(explicit_box) == 4:
             base_box = tuple(int(round(v)) for v in explicit_box)  # type: ignore[assignment]
             # A manual box replaces whatever OCR/native spans it covers: claim them so they are neither treated as
@@ -1192,6 +1195,7 @@ def render_page(
             "explicit_min_size": raw.get("min_size") is not None,
             "rotate": int(raw.get("rotate") if raw.get("rotate") is not None else inherited_style.get("rotate", 0)) % 360,
             "expand": raw.get("expand", "auto"),
+            "ocr_tight": ocr_tight,
             "orig_pitch": orig_pitch,
             "justify": bool(raw.get("justify")),
             "paragraph": bool(raw.get("paragraph")) or bool(raw.get("justify")),
@@ -1280,6 +1284,10 @@ def render_page(
         else:
             is_vert = it["rotate"] in (90, 270)
             max_main = 18 if it["align"] != "left" else 24
+            # A vertical label read by OCR may grow across its line as far as a native line box would span: room
+            # for the Vietnamese diacritics above and below the cap height the OCR box hugs. On scans the margin
+            # is speckled, so only solid ink (not grain or the label's own anti-aliased edge) stops that growth.
+            across = max(4, int(0.3 * (base_box[2] - base_box[0]))) if is_vert and it["ocr_tight"] else 4
             expanded = safe_expand_box(
                 base_box,
                 other_boxes,
@@ -1290,10 +1298,11 @@ def render_page(
                 bg_lum=bg_lum,
                 img_rgb=orig_arr,
                 bg_rgb=bg_rgb,
-                max_pad_x=4 if is_vert else max_main,
+                max_pad_x=across if is_vert else max_main,
                 max_pad_y=max_main if is_vert else 6,
                 border_margin=3,
                 neighbor_margin=4,
+                halo_px=across + 3 if across > 4 else 0,
             )
             if is_vert:
                 final_box = expanded

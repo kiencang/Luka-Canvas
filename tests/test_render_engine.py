@@ -542,6 +542,41 @@ class TestRenderEngine(unittest.TestCase):
             out_arr = np.array(Image.open(res["out_png"]).convert("RGB"))
             self.assertLess(float(out_arr[200, 60].mean()), 30.0, "chart border at x=60 must remain intact")
 
+    def _render_vertical_span(self, source: str) -> tuple[list[int], int, np.ndarray]:
+        """A scanned page (speckled grey) with one vertical label whose span box hugs the caps (32px)."""
+        with tempfile.TemporaryDirectory(prefix="luka_vocr_test_") as td:
+            work = Path(td) / "work"
+            (work / "pages").mkdir(parents=True)
+            (work / "translations").mkdir(parents=True)
+            rng = np.random.default_rng(7)
+            arr = rng.integers(218, 238, size=(700, 400, 3)).astype(np.uint8)  # scan grain around 228
+            arr[150:550, 100:132] = 40  # the label's ink, x 100..131
+            arr[150:550, 132] = 190  # anti-aliased edge just outside the OCR box
+            arr[100:600, 170:173] = 0  # chart axis 38px to the right
+            Image.fromarray(arr).save(work / "pages" / "page_0001.png")
+            (work / "pages" / "page_0001_barriers.json").write_text(
+                json.dumps({"h_lines": [], "v_lines": [], "diag_lines": []}), encoding="utf-8"
+            )
+            span = {"id": "S1", "box": [100, 150, 132, 550], "text": "PERCENT FILM", "source": source, "conf": 96.0,
+                    "style": {"bold": False, "size_px": 45, "color": "#111111", "rotate": 90}}
+            (work / "pages" / "page_0001_spans.json").write_text(
+                json.dumps({"page": 1, "width_px": 400, "height_px": 700, "spans": [span]}), encoding="utf-8"
+            )
+            trans = {"page": 1, "items": [{"id": "N9", "span_ids": ["S1"], "text": "% MÀNG DẦU", "align": "center"}]}
+            (work / "translations" / "page_0001.json").write_text(json.dumps(trans, ensure_ascii=False), encoding="utf-8")
+            res = render_page(1, work, self.fonts)
+            rec = json.loads((work / "rendered" / "page_0001_layout.json").read_text(encoding="utf-8"))["translated"][0]
+            return rec["box"], rec["size_px"], np.array(Image.open(res["out_png"]).convert("RGB"))
+
+    def test_vertical_ocr_label_grows_across_speckled_scan_but_stops_before_the_axis(self) -> None:
+        box, size, out = self._render_vertical_span("ocr")
+        native_box, native_size, _ = self._render_vertical_span("native")
+        self.assertLessEqual(native_box[2] - native_box[0], 32 + 8)  # native boxes already span the line: <=4px a side
+        self.assertGreater(box[2] - box[0], native_box[2] - native_box[0], box)
+        self.assertGreater(size, native_size)
+        self.assertLess(box[2], 170, f"must stop before the chart axis at x=170: {box}")
+        self.assertLess(float(out[350, 171].mean()), 30.0, "chart axis must remain intact")
+
     def test_title_ocr_bleed_onto_accent_rule_is_trimmed_and_preserves_rule(self) -> None:
         with tempfile.TemporaryDirectory(prefix="luka_rule_trim_") as td:
             work = Path(td) / "work"

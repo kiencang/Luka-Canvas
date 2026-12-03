@@ -19,6 +19,7 @@ from layout_barriers import extract_vector_barriers
 from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
 from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_ratio
 from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe_out_directory
+from rotated_labels import merge_rotated_labels, ocr_rotated_labels
 from span_quality import is_noise_span
 
 # Per-document artifacts inside work\ that must never leak from one source PDF into another
@@ -151,6 +152,21 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
                 },
             })
     return spans
+
+
+def _invisible_text_share(page: pymupdf.Page) -> float:
+    """Share of the page's characters drawn invisibly (render mode 3): an OCR layer laid over a scan image."""
+    try:
+        trace = page.get_texttrace()
+    except Exception:  # noqa: BLE001 - a malformed content stream only means "not a known scan layer"
+        return 0.0
+    total = invisible = 0
+    for sp in trace:
+        n = len(sp.get("chars") or ())
+        total += n
+        if sp.get("type") == 3:
+            invisible += n
+    return invisible / total if total else 0.0
 
 
 def _box_iou(a: list[int], b: list[int]) -> float:
@@ -370,6 +386,22 @@ def _ocr_worker(args: tuple[str, str, str, int, int, int]) -> tuple[list[dict[st
         return [], f"{type(exc).__name__}: {exc}"
 
 
+def _rotated_worker(args: tuple[str, str, str, int, int]) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
+    """Top-level picklable worker: vertical-label OCR passes for one scanned page."""
+    png_str, exe_str, td_str, timeout_s, omp_threads = args
+    try:
+        return ocr_rotated_labels(Path(png_str), Path(exe_str), Path(td_str), timeout_seconds=timeout_s,
+                                  omp_threads=omp_threads), None
+    except Exception as exc:  # noqa: BLE001 - vertical labels are a bonus; never abort prepare over them
+        return [], f"{type(exc).__name__}: {exc}"
+
+
+def _ocr_task(task: tuple[str, tuple[Any, ...]]) -> Any:
+    """Dispatch one pool task: ("page", page-OCR args) or ("rot", vertical-label args)."""
+    kind, args = task
+    return _ocr_worker(args) if kind == "page" else _rotated_worker(args)
+
+
 def prepare_pdf(
     pdf_path: Path | str,
     work_dir: Path | str,
@@ -419,6 +451,7 @@ def prepare_pdf(
     scale = dpi / 72.0
     staged: list[dict[str, Any]] = []
     ocr_jobs: list[tuple[int, str]] = []
+    rot_jobs: list[tuple[int, str]] = []
 
     with pymupdf.open(abs_pdf) as doc:
         total_pages = len(doc)
@@ -457,6 +490,8 @@ def prepare_pdf(
             native_spans = [] if force_ocr else _extract_native_spans(page, eff_scale)
             native_word_count = sum(len(s["text"].split()) for s in native_spans)
             need_ocr = force_ocr or (native_word_count < 30)
+            # Scans (OCRed here, or carrying an invisible OCR layer) get extra passes for vertical labels.
+            scan_page = need_ocr or (bool(native_spans) and _invisible_text_share(page) >= 0.9)
 
             staged.append({
                 "page": pno,
@@ -477,23 +512,39 @@ def prepare_pdf(
             })
             if need_ocr:
                 ocr_jobs.append((len(staged) - 1, str(png_path)))
+            if scan_page:
+                rot_jobs.append((len(staged) - 1, str(png_path)))
 
     ocr_results: dict[int, tuple[list[dict[str, Any]], str | None]] = {}
-    if ocr_jobs:
+    rot_results: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    if ocr_jobs or rot_jobs:
         tess_exe, tess_data = find_tesseract_bin(project_root)
+        n_tasks = len(ocr_jobs) + len(rot_jobs)
         # Set OMP_THREAD_LIMIT=1 during multi-worker OCR to prevent N x 4 OpenMP thread thrashing
-        omp_per_worker = 1 if len(ocr_jobs) > 1 else 2
-        worker_args = [
-            (png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds, omp_per_worker)
+        omp_per_worker = 1 if n_tasks > 1 else 2
+        tasks: list[tuple[str, tuple[Any, ...]]] = [
+            ("page", (png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds, omp_per_worker))
             for _, png_s in ocr_jobs
+        ] + [
+            ("rot", (png_s, str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker))
+            for _, png_s in rot_jobs
         ]
-        if len(ocr_jobs) == 1:
-            ocr_results[ocr_jobs[0][0]] = _ocr_worker(worker_args[0])
+        keys = [("page", st_idx) for st_idx, _ in ocr_jobs] + [("rot", st_idx) for st_idx, _ in rot_jobs]
+        if n_tasks == 1:
+            results = [_ocr_task(tasks[0])]
         else:
-            max_workers = min(4, len(ocr_jobs), os.cpu_count() or 2)
+            max_workers = min(4, n_tasks, os.cpu_count() or 2)
             with ProcessPoolExecutor(max_workers=max_workers) as pool:
-                for (st_idx, _), res in zip(ocr_jobs, pool.map(_ocr_worker, worker_args), strict=True):
-                    ocr_results[st_idx] = res
+                results = list(pool.map(_ocr_task, tasks))
+        for (kind, st_idx), res in zip(keys, results, strict=True):
+            if kind == "page":
+                ocr_results[st_idx] = res
+            else:
+                labels, rot_warn = res
+                if rot_warn:
+                    print(f"WARNING: vertical-label OCR skipped on page {staged[st_idx]['page']}: {rot_warn}")
+                rot_results[st_idx] = labels
+        if n_tasks > 1:
             # Retry any timed-out page once sequentially without parallel CPU contention
             for st_idx, png_s in ocr_jobs:
                 words_r, warn_r = ocr_results[st_idx]
@@ -534,6 +585,13 @@ def prepare_pdf(
         else:
             mode = "digital"
             spans = st["native_spans"]
+        if rot_results.get(st_idx):
+            labels = [lab for lab, _ in rot_results[st_idx]]
+            apply_page_styles(labels, [m for _, m in rot_results[st_idx]], regular_ratio)
+            for lab in labels:
+                lab["style"]["rotate"] = lab.pop("rotate")
+                lab["likely_keep"] = is_likely_keep(lab["text"])
+            spans = merge_rotated_labels(spans, labels)
 
         spans.sort(key=lambda s: (s["box"][1] // 16, s["box"][0]))
         for s_idx, sp in enumerate(spans, start=1):

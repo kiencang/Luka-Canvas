@@ -143,6 +143,17 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_c1a82bc` | 8 | 0 | 5 | 114 | 43 | 37 | 55 | 12/12 | 12 còn hỏng |
 | ứng viên: nhãn nằm trong vùng chữ (`scratch\core-r3_c1a82bc-dirty`) | 8 | 0 | 5 | 114 | 31 | 37 | **17** | 16/16 | 12 còn hỏng |
 | `core-r3_1ac4f9d` (v0.4.0) | 8 | 0 | 5 | 114 | 31 | 37 | 17 | 16/16 | 12 còn hỏng |
+| `core-r3_d53fbf4_e2e` (mốc cho sửa prepare) | 8 | 0 | 5 | 114 | 31 | 37 | 17 | 16/16 | 12 còn hỏng |
+| ứng viên: nhãn chữ dọc trên scan (`scratch\core-r3_d53fbf4-dirty_e2e`) | 8 | 0 | 5 | 114 | 31 | **30** | 17 | 16/16 | 12 còn hỏng |
+
+Nhãn chữ dọc trên trang scan (ứng viên so với `core-r3_d53fbf4`, cả `_prep` lẫn `_e2e`):
+- `required_unspanned` 37 → 30: NASA p54 8 → 3 (còn 3 nhãn chéo ~40°), JIS p11 2 → 0. 0 kiểm tra hồi quy.
+- `e2e` chỉ đổi ảnh NASA p54, cả hai vùng tốt hơn hoặc trung tính: nhãn trục trái vẽ lại to hơn, vệt mực sót trong khung xóa được xóa sạch. `required_uncovered` không đổi vì bản dịch đóng băng chưa có mục cho các vùng chữ dọc mới (đã dịch thử p54 bằng `span_ids` của các vùng này: dựng ảnh không cảnh báo, chữ xoay đúng).
+- `remap_changed` 0 → 1 (`WORSE` có chủ đích): vùng chữ rác của lớp OCR cũ dưới nhãn dọc đã bị thay.
+- Thời gian prepare: JIS 72 → 81 giây, AirTAC và các bộ khác không đổi; NASA 4 → 11 giây (`SLOWER`, chấp nhận: cả 2 trang NASA đều là biểu đồ có nhãn dọc thật, phải chạy lượt OCR cả trang xoay). Lần thử đầu OCR xoay cả trang mọi trang scan làm JIS 72 → 242 giây; bộ phát hiện chữ dọc + ảnh khảm làm cổng đã gỡ chi phí đó.
+- Renderer nới khung nhãn dọc lấy từ vùng chữ OCR (chữ dịch trước đó nhỏ hơn chữ gốc): bộ `core` (render, so với `core-r3_1ac4f9d`) và bộ `native` (so với `native_d53fbf4`) không đổi điểm ảnh nào, vì bản dịch đóng băng chưa có mục nào như vậy. Dịch thử NASA p54 bằng `span_ids` của nhãn dọc: cỡ chữ 28–35 → 43–55px, không cảnh báo, không lấn trục biểu đồ.
+- 3 nhãn chéo ~40° để lại: khung chữ nhật thẳng trục của chúng chứa đường cong biểu đồ, muốn xóa đúng cần xóa theo đa giác xoay.
+- Kiểm tra thêm ngoài bộ đo: 20 trang NASA khác đọc thêm 7 nhãn trục thật, 0 dương tính giả; 7 trang scan t08/t11/t06 không thêm vùng chữ nào. Bộ `native` không có trang scan nên không bị ảnh hưởng.
 
 `core-r3_dd6b5f1 → core-r3_1ac4f9d` (v0.3.0 → v0.4.0): 18 trang đổi ảnh, 26 chỉ số tốt lên, 1 `WORSE` đã biết (`misumi/p2` `family_mix` 6 → 7, có từ 690842b), 0 kiểm tra hồi quy. Ảnh so sánh tiêu biểu: `no-upload-dev\bench\scratch\v0.3.0_vs_v0.4.0.png`.
 
