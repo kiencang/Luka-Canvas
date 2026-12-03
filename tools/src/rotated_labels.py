@@ -16,6 +16,7 @@ turns back by itself is dropped word by word.
 
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -301,8 +302,34 @@ def merge_rotated_labels(spans: list[dict[str, Any]], labels: list[dict[str, Any
         added.append(lab)
     if not added:
         return list(spans)
-    padded = [[x1 - pad, y1 - pad, x2 + pad, y2 + pad] for x1, y1, x2, y2 in (lab["box"] for lab in added)]
+    covers = [_rbox_cover(lab, pad) if lab.get("rbox") else _box_cover(lab["box"], pad) for lab in added]
     # Added labels never overlap each other, so their shares of a span add up (one garbage reading may
     # straddle two adjacent label columns).
-    kept = [s for s in spans if _is_good_text(s) or sum(_overlap(s["box"], p) for p in padded) < 0.5]
+    kept = [s for s in spans if _is_good_text(s) or sum(c(s["box"]) for c in covers) < 0.5]
     return kept + added
+
+
+def _box_cover(box: list[int], pad: int) -> Any:
+    x1, y1, x2, y2 = box
+    padded = [x1 - pad, y1 - pad, x2 + pad, y2 + pad]
+    return lambda b: _overlap(b, padded)
+
+
+def _rbox_cover(lab: dict[str, Any], pad: int) -> Any:
+    """Share of a box inside a slanted label's rotated rectangle (its axis bounds hold chart ticks and curves)."""
+    cx, cy, length, thick = lab["rbox"]
+    rad = math.radians(float((lab.get("style") or {}).get("rotate", lab.get("rotate", 0))))
+    ux, uy = math.cos(rad), -math.sin(rad)
+    half_l, half_t = length / 2 + pad, thick / 2 + pad
+
+    def share(b: list[int]) -> float:
+        xs = np.linspace(b[0], b[2], 5)
+        ys = np.linspace(b[1], b[3], 5)
+        gx, gy = np.meshgrid(xs - cx, ys - cy)
+        along = gx * ux + gy * uy
+        across = -gx * uy + gy * ux
+        inside = float(((np.abs(along) <= half_l) & (np.abs(across) <= half_t)).mean())
+        # the band crosses an upright garbage box corner to corner: 35% of it inside already is the label
+        return min(1.0, inside / 0.7)
+
+    return share

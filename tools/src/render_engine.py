@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import struct
 import unicodedata
@@ -12,6 +13,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from diagonal_labels import erase_slanted_glyphs, rbox_polygon, slant_colors
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
 from repeat_rules import expand_repeat_rules, merge_rules, split_embedded_labels
 from span_quality import searchable_untouched, untranslated_hints
@@ -377,6 +379,11 @@ def _dilate_mask_3x3(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
             | padded[2:, :-2] | padded[2:, 1:-1] | padded[2:, 2:]
         )
     return out
+
+
+def _slant_angle(rotate: int) -> float:
+    """Baseline angle in (-90, 90] of a slanted label stored as a CCW rotation in [0, 360)."""
+    return (rotate + 90) % 180 - 90
 
 
 def _erase_box(
@@ -751,6 +758,38 @@ def _optical_start_y(
     return y0
 
 
+def _merged_rbox(spans: list[dict[str, Any]]) -> list[float] | None:
+    """One rotated rectangle for slanted label spans at a common angle (the lines of a multi-line label).
+
+    None unless every span is a slanted label (prepare's `rbox`) within 3 degrees of the first.
+    """
+    if not spans or not all(s.get("rbox") for s in spans):
+        return None
+    rots = [int((s.get("style") or {}).get("rotate") or 0) for s in spans]
+    if any(abs((r - rots[0] + 180) % 360 - 180) > 3 for r in rots):
+        return None
+    if len(spans) == 1:
+        return [float(v) for v in spans[0]["rbox"]]
+    rad = math.radians(_slant_angle(rots[0]))
+    ux, uy = math.cos(rad), -math.sin(rad)
+    vx, vy = -uy, ux
+    along: list[float] = []
+    across: list[float] = []
+    for sp, rot in zip(spans, rots, strict=True):
+        for px, py in rbox_polygon([float(v) for v in sp["rbox"]], _slant_angle(rot)):
+            along.append(px * ux + py * uy)
+            across.append(px * vx + py * vy)
+    a_mid, c_mid = 0.5 * (min(along) + max(along)), 0.5 * (min(across) + max(across))
+    return [a_mid * ux + c_mid * vx, a_mid * uy + c_mid * vy, max(along) - min(along), max(across) - min(across)]
+
+
+def _same_slant(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Two slanted labels at about the same angle (OCR deskew angles differ by a degree or two)."""
+    if a.get("rbox") is None or b.get("rbox") is None:
+        return False
+    return abs((a["rotate"] - b["rotate"] + 180) % 360 - 180) <= 3
+
+
 def _harmonize_sibling_groups(
     fitted: list[dict[str, Any]],
     fonts: FontRegistry,
@@ -790,7 +829,7 @@ def _harmonize_sibling_groups(
             if (
                 a["bold"] != b["bold"]
                 or a["align"] != b["align"]
-                or a["rotate"] != b["rotate"]
+                or (a["rotate"] != b["rotate"] and not _same_slant(a, b))
                 or a["in_cell"] != b["in_cell"]
             ):
                 continue
@@ -805,7 +844,12 @@ def _harmonize_sibling_groups(
             bbw, bbh = max(1, bx2 - bx1), max(1, by2 - by1)
 
             same_group = False
-            if a["in_cell"]:
+            if a.get("rbox") is not None or b.get("rbox") is not None:
+                # Slanted chart labels at one angle (curve labels of the same chart) share one size
+                same_group = (
+                    a.get("rbox") is not None and b.get("rbox") is not None and abs(a["max_sz"] - b["max_sz"]) <= 3
+                )
+            elif a["in_cell"]:
                 # Repeated table cells of matching column width & row height
                 if abs(abw - bbw) <= max(16, int(0.18 * max(abw, bbw))) and abs(abh - bbh) <= max(10, int(0.28 * max(abh, bbh))):
                     same_group = True
@@ -1127,6 +1171,7 @@ def render_page(
 
         inherited_style: dict[str, Any] = {}
         orig_pitch: float | None = None
+        rbox: list[float] | None = None
         if span_ids:
             missing = [sid for sid in span_ids if sid not in spans_by_id]
             if missing:
@@ -1157,6 +1202,16 @@ def render_page(
             )
             orig_pitch = _estimate_orig_line_pitch(ref_spans)
             inherited_style = _inherit_group_style(ref_spans)
+            # A slanted chart label (prepare's `rbox`) is drawn in its own rotated rectangle; the lines of a
+            # multi-line one share a rectangle spanning them all
+            if raw.get("rotate") is None:
+                rbox = _merged_rbox(ref_spans)
+                if rbox is not None and len(ref_spans) > 1:
+                    # line pitch across the slant (the axis-aligned boxes of slanted lines overlap)
+                    rad = math.radians(_slant_angle(int(ref_spans[0]["style"]["rotate"])))
+                    vx, vy = math.sin(rad), math.cos(rad)
+                    offs = sorted(float(s["rbox"][0]) * vx + float(s["rbox"][1]) * vy for s in ref_spans)
+                    orig_pitch = float(np.median(np.diff(offs)))
             # OCR boxes hug the glyphs (cap height), unlike native boxes that span the full line height.
             ocr_tight = all(s.get("source") == "ocr" for s in ref_spans)
         elif explicit_box and len(explicit_box) == 4:
@@ -1199,6 +1254,7 @@ def render_page(
             "orig_pitch": orig_pitch,
             "justify": bool(raw.get("justify")),
             "paragraph": bool(raw.get("paragraph")) or bool(raw.get("justify")),
+            "rbox": rbox,
         })
 
     # Ignore tiny 1-2 char pure-punctuation OCR artifacts (e.g. stray ')' in table headers) when checking cell barriers
@@ -1221,6 +1277,14 @@ def render_page(
     for idx, it in enumerate(resolved_items):
         base_box = it["base_box"]
         fg_override = _parse_hex_color(it["color_str"])
+        if it["rbox"] is not None:
+            # Slanted label: no cell snapping or box growth; colours from inside its rotated rectangle
+            s_bg, s_fg = slant_colors(orig_arr, it["rbox"], _slant_angle(it["rotate"]))
+            prepared_draw.append({
+                **it, "wide_args": None, "box": base_box, "in_cell": False, "clip_bounds": None,
+                "eff_mode": "slant", "bg_rgb": s_bg, "bot_rgb": s_bg, "fg_rgb": fg_override or s_fg,
+            })
+            continue
         other_boxes = untouched_boxes + [b for j, b in enumerate(all_base_boxes) if j != idx]
 
         cell = detect_table_cells_around(base_box, h_lines, v_lines)
@@ -1355,6 +1419,9 @@ def render_page(
 
     # Step 3: Erase all original text boxes on working pixel array
     for it in prepared_draw:
+        if it["eff_mode"] == "slant":
+            erase_slanted_glyphs(arr, orig_arr, it["rbox"], _slant_angle(it["rotate"]), it["bg_rgb"])
+            continue
         _erase_box(
             arr,
             it["box"],
@@ -1373,8 +1440,12 @@ def render_page(
         bw, bh = max(1, x2 - x1), max(1, y2 - y1)
         rot = it["rotate"]
         tw, th = (bh, bw) if rot in (90, 270) else (bw, bh)
+        if it["rbox"] is not None:
+            tw, th = int(it["rbox"][2]), int(it["rbox"][3])
 
-        if it["multiline"] == "auto":
+        if it["rbox"] is not None and it["multiline"] == "auto":
+            is_multiline = "\n" in it["text"] or len(it["span_ids"]) > 1
+        elif it["multiline"] == "auto":
             is_multiline = ("\n" in it["text"]) or (
                 th >= 42 and (len(it["span_ids"]) > 1 or th > 1.7 * (it["size"] or 22))
             )
@@ -1623,8 +1694,13 @@ def render_page(
                 else:
                     lx = 0.0
                 fonts.draw_line(tdraw, (lx, start_y + li * line_h), ln, fam, it["bold"], chosen_sz, rgba)
-            rot_img = tmp.rotate(rot, expand=True)
-            canvas.paste(rot_img, (x1, y1), rot_img)
+            if it["rbox"] is not None:
+                rot_img = tmp.rotate(rot, expand=True, resample=Image.Resampling.BICUBIC)
+                cx, cy = it["rbox"][0], it["rbox"][1]
+                canvas.paste(rot_img, (int(round(cx - rot_img.width / 2)), int(round(cy - rot_img.height / 2))), rot_img)
+            else:
+                rot_img = tmp.rotate(rot, expand=True)
+                canvas.paste(rot_img, (x1, y1), rot_img)
 
         layout_records.append({
             "id": it["id"],
@@ -1634,6 +1710,7 @@ def render_page(
             "size_px": chosen_sz,
             **({"hscale": round(it["hscale"], 3)} if it["hscale"] < 1.0 else {}),
             "rotate": rot,
+            **({"rbox": it["rbox"]} if it["rbox"] is not None else {}),
             "bg_mode_used": it["eff_mode"],
             "fg_rgb": list(it["fg_rgb"]),
             "bg_rgb": list(it["bg_rgb"]),

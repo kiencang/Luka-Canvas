@@ -2,6 +2,14 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Added
+- **Dịch được nhãn chéo trên biểu đồ scan:** trước đây prepare chỉ đọc chữ ngang và chữ xoay 90°/270°, nên nhãn vùng nằm nghiêng theo đường cong biểu đồ (`FAVORABLE LUBRICATION` nghiêng ~40° ở NASA p54, `OSCILLATING BEARING LIFE` nghiêng 75° và nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` ở NASA p79) bị giữ nguyên tiếng Anh.
+  - **Prepare:** lượt chữ dọc nay cũng tìm chuỗi ký tự xếp thẳng hàng theo góc nghiêng 12–78°. Mỗi chuỗi được xoay thẳng rồi OCR như một dòng, chỉ giữ dòng có từ thật và độ tin cậy ≥80. Đường lưới, đường cong và nét gạch của đường đứt cắt qua nhãn được xóa trước khi đọc và đo cỡ chữ, nên chữ chạm đường lưới vẫn đọc đúng và cỡ chữ không bị đo phồng. Nhãn nhiều dòng được tách thành từng dòng. Kết quả là vùng chữ có `rot320`/`rot75` kèm dải xoay `rbox`.
+  - **Render:** chỉ xóa các nét cỡ ký tự nằm trong dải nghiêng, đường cong và đường lưới đi qua nhãn giữ nguyên. Chỗ xóa được tô bằng chính hạt giấy scan xung quanh. Bản dịch vẽ nghiêng đúng góc, các nhãn chéo cùng góc trên một trang dùng chung cỡ chữ.
+  - **Người dịch:** dịch bằng `span_ids` như vùng chữ thường; nhãn chéo nhiều dòng thì gộp `span_ids` các dòng, bộ vẽ ghép chúng thành một dải nghiêng chung với khoảng cách dòng theo bản gốc.
+  - **Kết quả:** bộ `core`: NASA p54 vùng bắt buộc chưa có vùng chữ 3 → 0 (lỗi mở cuối của NASA p54 ở prepare). 0 trang đổi ảnh ở cả ba chế độ đo, không trang nào khác có vùng chữ chéo, prepare không chậm thêm. Ngoài bộ đo: 0 nhãn chéo giả trên 10 trang của 2 tài liệu scan quân đội và 9 trang NASA khác.
+
 ## [0.5.1] - 2026-12-03
 ### Changed
 - **Prepare nhanh hơn khi có nhiều trang cần OCR:**

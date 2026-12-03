@@ -25,6 +25,7 @@ from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_kee
 from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_ratio
 from path_guards import assert_local_no_unc_path, is_reparse_point, resolve_safe_out_directory
 from rotated_labels import merge_rotated_labels, ocr_rotated_labels
+from diagonal_labels import ocr_slanted_labels
 from span_quality import is_noise_span
 
 # Per-document artifacts inside work\ that must never leak from one source PDF into another
@@ -451,11 +452,14 @@ def _ocr_worker(args: tuple[str, str, str, int, int, int]) -> tuple[list[dict[st
 
 
 def _rotated_worker(args: tuple[str, str, str, int, int]) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
-    """Top-level picklable worker: vertical-label OCR passes for one scanned page."""
+    """Top-level picklable worker: vertical and slanted label OCR passes for one scanned page."""
     png_str, exe_str, td_str, timeout_s, omp_threads = args
     try:
-        return ocr_rotated_labels(Path(png_str), Path(exe_str), Path(td_str), timeout_seconds=timeout_s,
-                                  omp_threads=omp_threads), None
+        labels = ocr_rotated_labels(Path(png_str), Path(exe_str), Path(td_str), timeout_seconds=timeout_s,
+                                    omp_threads=omp_threads)
+        # Slanted chart labels join the vertical ones (they never overlap: different directions of the same ink)
+        return labels + ocr_slanted_labels(Path(png_str), Path(exe_str), Path(td_str), timeout_seconds=timeout_s,
+                                           omp_threads=omp_threads), None
     except Exception as exc:  # noqa: BLE001 - vertical labels are a bonus; never abort prepare over them
         return [], f"{type(exc).__name__}: {exc}"
 
@@ -536,6 +540,24 @@ class _OcrRunner:
         if self._pool is not None:
             self._pool.shutdown(cancel_futures=True)
             self._pool = None
+
+
+def _mask_boxes(sp: dict[str, Any]) -> list[list[int]]:
+    """Boxes that paint a span out: its box, or for a slanted label small boxes along its rotated rectangle (its
+    axis bounds cover much of the chart around it)."""
+    if not sp.get("rbox"):
+        return [sp["box"]]
+    cx, cy, length, thick = sp["rbox"]
+    rad = math.radians(float((sp.get("style") or {}).get("rotate", sp.get("rotate", 0))))
+    ux, uy = math.cos(rad), -math.sin(rad)
+    n = max(1, int(math.ceil(length / max(1.0, thick))))
+    out = []
+    for i in range(n):
+        t = -length / 2 + (i + 0.5) * length / n
+        px, py = cx + t * ux, cy + t * uy
+        r = 0.5 * (length / n * max(abs(ux), abs(uy)) + thick)
+        out.append([int(px - r), int(py - r), int(px + r), int(py + r)])
+    return out
 
 
 def _first_pass_spans(
@@ -702,7 +724,8 @@ def prepare_pdf(
         ):
             return
         spans = _first_pass_spans(st, ocr_spans_by_idx.get(st_idx, []), rot_results.get(st_idx, []), force_ocr)
-        ocr.submit("res", st_idx, str(st["png_path"]), boxes=[sp["box"] for sp in spans], v_lines=st["v_lines"])
+        ocr.submit("res", st_idx, str(st["png_path"]), boxes=[b for sp in spans for b in _mask_boxes(sp)],
+                   v_lines=st["v_lines"])
 
     def _handle(kind: str, st_idx: int, res: Any) -> None:
         st = staged[st_idx]
