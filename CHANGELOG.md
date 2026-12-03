@@ -2,7 +2,7 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-03
 ### Added
 - **Dịch được nhãn chéo trên biểu đồ scan:** trước đây prepare chỉ đọc chữ ngang và chữ xoay 90°/270°, nên nhãn vùng nằm nghiêng theo đường cong biểu đồ (`FAVORABLE LUBRICATION` nghiêng ~40° ở NASA p54, `OSCILLATING BEARING LIFE` nghiêng 75° và nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` ở NASA p79) bị giữ nguyên tiếng Anh.
   - **Prepare:** lượt chữ dọc nay cũng tìm chuỗi ký tự xếp thẳng hàng theo góc nghiêng 12–78°. Mỗi chuỗi được xoay thẳng rồi OCR như một dòng, chỉ giữ dòng có từ thật và độ tin cậy ≥80. Đường lưới, đường cong và nét gạch của đường đứt cắt qua nhãn được xóa trước khi đọc và đo cỡ chữ, nên chữ chạm đường lưới vẫn đọc đúng và cỡ chữ không bị đo phồng. Nhãn nhiều dòng được tách thành từng dòng. Kết quả là vùng chữ có `rot320`/`rot75` kèm dải xoay `rbox`.
