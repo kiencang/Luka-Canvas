@@ -490,6 +490,10 @@ def _run_expectations(
     for exp in spec:
         if mode == "prepare" and _is_render_check(exp):
             continue
+        # Plain `run` reads the frozen spans, so a prepare metric there measures the frozen input, not the engine
+        # under test: it is checked by `--prepare` and `--e2e` instead.
+        if mode == "render" and exp["check"] == "max_metric" and exp["metric"] in PREPARE_METRICS:
+            continue
         pats = _page_patterns(exp)
         targets = [k for k in pages if any(fnmatch.fnmatchcase(k, pt) for pt in pats)]
         if not targets:
@@ -594,7 +598,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 prev = wd / "rendered_previews" / f"page_{p:04d}.jpg"
                 if prev.is_file():
                     shutil.copyfile(prev, stage / "snap" / f"{dname}_p{p}.jpg")
-        expectations = _run_expectations(args.suite, pages, dirs, "prepare" if mode == "prepare" else "render")
+        expectations = _run_expectations(args.suite, pages, dirs, mode)
         totals: Counter = Counter()
         for row in pages.values():
             for k, v in row.items():

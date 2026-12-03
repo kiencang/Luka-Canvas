@@ -95,6 +95,8 @@ Giới hạn đã biết của các chỉ số:
 
 Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu; mục phải cách điểm tối đa 40px, cùng chữ ở chỗ khác không tính), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
 
+Chế độ `run` (chỉ render) đọc vùng chữ đóng băng, nên bỏ qua `max_metric` theo chỉ số prepare (`required_unspanned`, `rule_crossing_spans`...); `--prepare` bỏ qua các kiểm tra render; `--e2e` chấm tất cả.
+
 **Lỗi đang mở** ghi thành kiểm tra có `"xfail": true` (note bắt đầu bằng `MỞ:`). Chúng được báo `XFAIL` và không tính là hỏng. Khi một bản sửa làm kiểm tra đó đạt, `run`/`compare` báo **XPASS**: đó là bằng chứng đã sửa được lỗi. Sau đó bỏ cờ `xfail` để nó thành kiểm tra chặn hồi quy.
 
 ## 4b. Đáp án (`no-upload-dev\bench\required\`)
@@ -145,6 +147,11 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_1ac4f9d` (v0.4.0) | 8 | 0 | 5 | 114 | 31 | 37 | 17 | 16/16 | 12 còn hỏng |
 | `core-r3_d53fbf4_e2e` (mốc cho sửa prepare) | 8 | 0 | 5 | 114 | 31 | 37 | 17 | 16/16 | 12 còn hỏng |
 | ứng viên: nhãn chữ dọc trên scan (`scratch\core-r3_d53fbf4-dirty_e2e`) | 8 | 0 | 5 | 114 | 31 | **30** | 17 | 16/16 | 12 còn hỏng |
+| `core-r3_0932a8d` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | 17 | 15/15 | 5 còn hỏng |
+| `core-r3_0932a8d_prep` | — | — | — | — | — | 30 | — | 8/8 | 7 còn hỏng |
+| `core-r3_0932a8d_e2e` | 8 | 0 | 5 | 114 | 31 | 30 | 17 | 17/17 | 12 còn hỏng |
+
+¹ Chế độ `run` đọc vùng chữ đóng băng nên `required_unspanned` ở đó là của dữ liệu vào, không phải của engine. Từ 0932a8d, `run` không chấm các kiểm tra `max_metric` theo chỉ số prepare nữa (chúng do `--prepare`/`--e2e` chấm), nên số kiểm tra của chế độ render giảm từ 16 xuống 15. `core-r3_1ac4f9d → core-r3_0932a8d`: 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy.
 
 Nhãn chữ dọc trên trang scan (ứng viên so với `core-r3_d53fbf4`, cả `_prep` lẫn `_e2e`):
 - `required_unspanned` 37 → 30: NASA p54 8 → 3 (còn 3 nhãn chéo ~40°), JIS p11 2 → 0. 0 kiểm tra hồi quy.
