@@ -595,7 +595,7 @@ def prepare_pdf(
         ocr_meas_by_idx[st_idx] = measure_page_spans(img_rgb, ocr_spans_by_idx[st_idx])
     regular_ratio = regular_stroke_ratio(list(ocr_meas_by_idx.values()))
 
-    manifest_pages: list[dict[str, Any]] = []
+    built: list[tuple[list[dict[str, Any]], str, str | None]] = []
     for st_idx, st in enumerate(staged):
         spans: list[dict[str, Any]] = []
         ocr_warning: str | None = None
@@ -629,6 +629,35 @@ def prepare_pdf(
                 lab["likely_keep"] = is_likely_keep(lab["text"])
             spans = merge_rotated_labels(spans, labels)
 
+        built.append((spans, mode, ocr_warning))
+
+    # Scans: the page pass misses text it found crowded (a label on a dimension line, a legend over a chart).
+    # Painting out every span read so far and OCRing the rest once more picks those up (~1 s per page).
+    res_jobs = [st_idx for st_idx, st in enumerate(staged) if st_idx in ocr_results or st_idx in rot_results]
+    if res_jobs:
+        tess_exe, tess_data = find_tesseract_bin(project_root)
+        omp_per_worker = 1 if len(res_jobs) > 1 else 2
+        res_tasks = [("lay", (str(staged[i]["png_path"]), [sp["box"] for sp in built[i][0]], staged[i]["v_lines"],
+                              str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker)) for i in res_jobs]
+        if len(res_tasks) == 1:
+            res_out = [_ocr_task(res_tasks[0])]
+        else:
+            with ProcessPoolExecutor(max_workers=min(4, len(res_tasks), os.cpu_count() or 2)) as pool:
+                res_out = list(pool.map(_ocr_task, res_tasks))
+        for st_idx, (found, res_warn) in zip(res_jobs, res_out, strict=True):
+            if res_warn:
+                print(f"WARNING: second OCR pass skipped on page {staged[st_idx]['page']}: {res_warn}")
+            if found:
+                extra = [sp for sp, _ in found]
+                apply_page_styles(extra, [m for _, m in found], regular_ratio)
+                for sp in extra:
+                    sp["likely_keep"] = is_likely_keep(sp["text"])
+                spans, mode, ocr_warning = built[st_idx]
+                built[st_idx] = (merge_rotated_labels(spans, extra), mode, ocr_warning)
+
+    manifest_pages: list[dict[str, Any]] = []
+    for st_idx, st in enumerate(staged):
+        spans, mode, ocr_warning = built[st_idx]
         spans.sort(key=lambda s: (s["box"][1] // 16, s["box"][0]))
         for s_idx, sp in enumerate(spans, start=1):
             sp["id"] = f"S{s_idx}"

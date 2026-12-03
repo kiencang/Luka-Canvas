@@ -7,8 +7,10 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,6 +21,8 @@ if str(SRC_DIR) not in sys.path:
 
 from layerless_text import _absorb_neighbours, _has_word, _labels, _merge_boxes, _pick_readings, ocr_layerless_text  # noqa: E402
 from ocr_parser import find_tesseract_bin  # noqa: E402
+from ocr_style import measure_page_spans  # noqa: E402
+import prepare_engine  # noqa: E402
 from prepare_engine import prepare_pdf  # noqa: E402
 
 FONT = REPO_ROOT / "tools" / "assets" / "fonts" / "NotoSans-Regular.ttf"
@@ -131,6 +135,43 @@ class TestLayerlessOcr(unittest.TestCase):
         self.assertTrue(60 * 250 / 72 - 5 <= x1 and y1 >= 500 * 250 / 72 - 5 and y2 <= 540 * 250 / 72 + 5)
         self.assertIn("size_px", ocr[0]["style"])
         self.assertTrue(all(s["source"] == "native" for s in data["spans"] if s["box"][1] < 300 * 250 / 72))
+
+    def test_scanned_page_gets_a_second_pass_over_what_the_first_left(self) -> None:
+        font = ImageFont.truetype(str(FONT), 40)
+        im = Image.new("RGB", (1240, 1754), "white")
+        dr = ImageDraw.Draw(im)
+        for i in range(6):
+            dr.text((80, 120 + 60 * i), "The scanned page carries this printed paragraph line.", font=font, fill="black")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        seen: list[list[list[int]]] = []
+
+        def fake(png, boxes, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+            seen.append(boxes)
+            sp = {"box": [100, 1500, 400, 1540], "text": "C+Stroke", "conf": 95.0,
+                  "words": [[100, 1500, 400, 1540, "C+Stroke"]]}
+            with Image.open(png) as page_im:
+                meas = measure_page_spans(np.array(page_im.convert("RGB")), [sp])[0]
+            sp.pop("words")
+            sp["source"] = "ocr"
+            return [(sp, meas)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "scan.pdf"
+            doc = pymupdf.open()
+            page = doc.new_page(width=595, height=842)
+            page.insert_image(page.rect, stream=buf.getvalue())
+            doc.save(pdf)
+            doc.close()
+            # The page and vertical-label passes run in worker processes; the single second-pass task runs here.
+            with mock.patch.object(prepare_engine, "ocr_layerless_text", side_effect=fake):
+                prepare_pdf(pdf, Path(tmp) / "work", project_root=REPO_ROOT)
+            data = json.loads((Path(tmp) / "work" / "pages" / "page_0001_spans.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["mode"], "ocr")
+        self.assertEqual(len(seen), 1)
+        first_pass = [s["box"] for s in data["spans"] if s["text"] != "C+Stroke"]
+        self.assertTrue(first_pass and all(b in seen[0] for b in first_pass), "every span read so far is painted out")
+        self.assertIn("C+Stroke", [s["text"] for s in data["spans"]])
 
 
 if __name__ == "__main__":
