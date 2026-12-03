@@ -1,0 +1,401 @@
+{
+ "meta": {
+  "suite": "core",
+  "label": "dd6b5f1",
+  "commit": "dd6b5f1",
+  "rev": "dd6b5f1",
+  "dirty": false,
+  "mode": "prepare",
+  "engine_src_hash": "f0020358526e3ef2",
+  "input_hash": {
+   "jis": "852b4f5f0f54b479",
+   "airtac": "acd462d26fb4048e",
+   "misumi": "a4b634a286adc317",
+   "hiwin": "a965f8a2a59f329a",
+   "mindman": "95c1b8089e9ee085",
+   "nasa": "31a48736d962d14a",
+   "jhf": "db31efaff144d048"
+  },
+  "required_hash": {
+   "jis": "b920ad23f5056587",
+   "airtac": "1410a8b5594559f2",
+   "misumi": "0e4de6b09f574ede",
+   "hiwin": "961d323af1a3ad53",
+   "mindman": "a96fe32882d576dc",
+   "nasa": "764ef75a8c85d81f",
+   "jhf": "a9290be805d18b03"
+  },
+  "date": "2026-12-03T13:15:59",
+  "note": "core r2 prepare v0.3.0"
+ },
+ "totals": {
+  "spans": 7807,
+  "rule_crossing_spans": 212,
+  "pipe_spans": 58,
+  "noise_spans": 1092,
+  "required": 1235,
+  "required_unspanned": 46,
+  "cohort_spread": 0.0,
+  "ocr_conf": 80.516
+ },
+ "pages": {
+  "jis/p1": {
+   "spans": 593,
+   "rule_crossing_spans": 10,
+   "pipe_spans": 3,
+   "noise_spans": 67,
+   "ocr_conf": 84.25,
+   "required": 112,
+   "required_unspanned": 2
+  },
+  "jis/p2": {
+   "spans": 296,
+   "rule_crossing_spans": 5,
+   "pipe_spans": 2,
+   "noise_spans": 41,
+   "ocr_conf": 87.71,
+   "required": 79,
+   "required_unspanned": 0
+  },
+  "jis/p3": {
+   "spans": 472,
+   "rule_crossing_spans": 17,
+   "pipe_spans": 9,
+   "noise_spans": 79,
+   "ocr_conf": 78.87,
+   "required": 77,
+   "required_unspanned": 0
+  },
+  "jis/p4": {
+   "spans": 488,
+   "rule_crossing_spans": 2,
+   "pipe_spans": 1,
+   "noise_spans": 126,
+   "ocr_conf": 76.06,
+   "required": 47,
+   "required_unspanned": 0
+  },
+  "jis/p5": {
+   "spans": 421,
+   "rule_crossing_spans": 11,
+   "pipe_spans": 1,
+   "noise_spans": 100,
+   "ocr_conf": 75.93,
+   "required": 46,
+   "required_unspanned": 0
+  },
+  "jis/p6": {
+   "spans": 197,
+   "rule_crossing_spans": 2,
+   "pipe_spans": 0,
+   "noise_spans": 29,
+   "ocr_conf": 85.71,
+   "required": 83,
+   "required_unspanned": 0
+  },
+  "jis/p7": {
+   "spans": 254,
+   "rule_crossing_spans": 9,
+   "pipe_spans": 7,
+   "noise_spans": 52,
+   "ocr_conf": 77.95,
+   "required": 29,
+   "required_unspanned": 5
+  },
+  "jis/p8": {
+   "spans": 233,
+   "rule_crossing_spans": 4,
+   "pipe_spans": 0,
+   "noise_spans": 49,
+   "ocr_conf": 82.27,
+   "required": 93,
+   "required_unspanned": 0
+  },
+  "jis/p9": {
+   "spans": 349,
+   "rule_crossing_spans": 6,
+   "pipe_spans": 5,
+   "noise_spans": 64,
+   "ocr_conf": 80.45,
+   "required": 34,
+   "required_unspanned": 0
+  },
+  "jis/p10": {
+   "spans": 281,
+   "rule_crossing_spans": 3,
+   "pipe_spans": 3,
+   "noise_spans": 77,
+   "ocr_conf": 75.09,
+   "required": 83,
+   "required_unspanned": 0
+  },
+  "jis/p11": {
+   "spans": 213,
+   "rule_crossing_spans": 15,
+   "pipe_spans": 2,
+   "noise_spans": 41,
+   "ocr_conf": 80.47,
+   "required": 27,
+   "required_unspanned": 2
+  },
+  "jis/p12": {
+   "spans": 435,
+   "rule_crossing_spans": 5,
+   "pipe_spans": 5,
+   "noise_spans": 93,
+   "ocr_conf": 79.76,
+   "required": 37,
+   "required_unspanned": 0
+  },
+  "jis/p13": {
+   "spans": 461,
+   "rule_crossing_spans": 5,
+   "pipe_spans": 8,
+   "noise_spans": 111,
+   "ocr_conf": 79.56,
+   "required": 60,
+   "required_unspanned": 1
+  },
+  "jis/p14": {
+   "spans": 576,
+   "rule_crossing_spans": 43,
+   "pipe_spans": 10,
+   "noise_spans": 113,
+   "ocr_conf": 75.68,
+   "required": 28,
+   "required_unspanned": 0
+  },
+  "airtac/p3": {
+   "spans": 411,
+   "rule_crossing_spans": 1,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 71,
+   "required_unspanned": 1
+  },
+  "airtac/p9": {
+   "spans": 394,
+   "rule_crossing_spans": 0,
+   "pipe_spans": 0,
+   "noise_spans": 50,
+   "ocr_conf": 87.98,
+   "required": 33,
+   "required_unspanned": 1
+  },
+  "misumi/p2": {
+   "spans": 998,
+   "rule_crossing_spans": 16,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 181,
+   "required_unspanned": 6
+  },
+  "hiwin/p15": {
+   "spans": 292,
+   "rule_crossing_spans": 2,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 14,
+   "required_unspanned": 0
+  },
+  "mindman/p1": {
+   "spans": 60,
+   "rule_crossing_spans": 0,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 15,
+   "required_unspanned": 0
+  },
+  "nasa/p23": {
+   "spans": 23,
+   "rule_crossing_spans": 0,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 6,
+   "required_unspanned": 0
+  },
+  "nasa/p54": {
+   "spans": 77,
+   "rule_crossing_spans": 0,
+   "pipe_spans": 0,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 19,
+   "required_unspanned": 9
+  },
+  "jhf/p9": {
+   "spans": 265,
+   "rule_crossing_spans": 56,
+   "pipe_spans": 1,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 29,
+   "required_unspanned": 1
+  },
+  "jhf/p42": {
+   "spans": 18,
+   "rule_crossing_spans": 0,
+   "pipe_spans": 1,
+   "noise_spans": 0,
+   "ocr_conf": 0.0,
+   "required": 32,
+   "required_unspanned": 18
+  }
+ },
+ "expectations": [
+  {
+   "page": "jis/*",
+   "check": "no_span_regex",
+   "regex": "\\|",
+   "note": "Đường kẻ bảng OCR thành '|' gộp hai ô (sửa 690842b)",
+   "pass": false,
+   "detail": "jis/p1: 3 span(s) match '\\\\|': ['_ |', '121.2 |', 'acting | Pull']; jis/p2: 2 span(s) match '\\\\|': ['|5', '|5']; jis/p3: 9 span(s) match '\\\\|': ['|', '|', '|']; jis/p4: 1 span(s) match '\\\\|': ['|']; jis/p5: 1 span(s) match '\\\\|': ['|']"
+  },
+  {
+   "page": "jis/p1",
+   "check": "span_exists",
+   "text": "acting",
+   "note": "'acting | Pull' gộp qua đường kẻ (690842b)",
+   "pass": true,
+   "detail": "span 'acting' found"
+  },
+  {
+   "page": "jis/p1",
+   "check": "span_exists",
+   "text": "Pull side",
+   "note": "'acting | Pull' gộp qua đường kẻ (690842b)",
+   "pass": true,
+   "detail": "span 'Pull side' found"
+  },
+  {
+   "page": "jis/p7",
+   "check": "span_exists",
+   "text": "St<10",
+   "note": "'St<10 | St>10' gộp qua đường kẻ (690842b)",
+   "pass": false,
+   "detail": "span 'St<10' missing"
+  },
+  {
+   "page": "jis/p7",
+   "check": "span_exists",
+   "text": "Bore sizeltem",
+   "note": "'Bore sizeltem A | AB | AC' gộp tiêu đề bảng (690842b)",
+   "pass": false,
+   "detail": "span 'Bore sizeltem' missing"
+  },
+  {
+   "page": "jis/p13",
+   "check": "span_exists",
+   "text": "Mounting accessories and Knuckle",
+   "note": "Tiêu đề bị cắt đôi do token '|' làm lệch nhóm dòng (690842b)",
+   "pass": false,
+   "detail": "span 'Mounting accessories and Knuckle' missing"
+  },
+  {
+   "page": [
+    "jis/p1",
+    "jis/p2",
+    "jis/p3",
+    "jis/p4",
+    "jis/p5",
+    "jis/p6",
+    "jis/p8",
+    "jis/p9",
+    "jis/p10",
+    "jis/p12",
+    "jis/p14",
+    "hiwin/*",
+    "mindman/*",
+    "nasa/p23"
+   ],
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "note": "Prepare không được làm mất chữ của vùng bắt buộc (mốc 2026-12-03)",
+   "pass": false,
+   "detail": "jis/p1: required_unspanned=2 (max 0)"
+  },
+  {
+   "page": "jhf/p42",
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: 18 nhãn CAD đường cong vector trên trang chữ gốc không vào lớp chữ",
+   "pass": false,
+   "detail": "required_unspanned=18 (max 0)"
+  },
+  {
+   "page": "nasa/p54",
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: scan có lớp OCR cũ toàn rác bị coi là digital; nhãn trục xoay, nhãn chéo",
+   "pass": false,
+   "detail": "required_unspanned=9 (max 0)"
+  },
+  {
+   "page": "misumi/p2",
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: chữ trong icon raster trên trang chữ gốc; ô gộp trong lớp chữ gốc",
+   "pass": false,
+   "detail": "required_unspanned=6 (max 0)"
+  },
+  {
+   "page": "airtac/p3",
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: lớp OCR cũ gộp hai ô 'size(mm) size(mm)'",
+   "pass": false,
+   "detail": "required_unspanned=1 (max 0)"
+  },
+  {
+   "page": "airtac/p9",
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: nhãn C+Stroke trên bản vẽ FA/FB bị OCR bỏ sót",
+   "pass": false,
+   "detail": "required_unspanned=1 (max 0)"
+  },
+  {
+   "page": [
+    "jis/p7",
+    "jis/p11",
+    "jis/p13"
+   ],
+   "check": "max_metric",
+   "metric": "required_unspanned",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: nhãn trục xoay 90° (p11), ký hiệu ●/■ dính chữ (p13), nhãn không OCR được (p7)",
+   "pass": false,
+   "detail": "jis/p7: required_unspanned=5 (max 0); jis/p11: required_unspanned=2 (max 0); jis/p13: required_unspanned=1 (max 0)"
+  },
+  {
+   "page": [
+    "jis/*",
+    "jhf/p9"
+   ],
+   "check": "max_metric",
+   "metric": "rule_crossing_spans",
+   "max": 0,
+   "xfail": true,
+   "note": "MỞ: hai ô bảng gộp thành một vùng chữ (JIS 125: OCR đọc liền; JHF p9 56: lớp chữ gốc)",
+   "pass": false,
+   "detail": "jis/p1: rule_crossing_spans=10 (max 0); jis/p2: rule_crossing_spans=5 (max 0); jis/p3: rule_crossing_spans=17 (max 0); jis/p4: rule_crossing_spans=2 (max 0); jis/p5: rule_crossing_spans=11 (max 0)"
+  }
+ ]
+}

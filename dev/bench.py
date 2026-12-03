@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import difflib
 import fnmatch
 import hashlib
 import json
@@ -45,15 +46,18 @@ BENCH = REPO / "no-upload-dev" / "bench"
 RESULTS = BENCH / "results"
 SCRATCH = BENCH / "scratch"
 EXPECTATIONS = REPO / "dev" / "bench_expectations.json"
+REQUIRED = BENCH / "required"  # ground truth, mirrors the work dir path: required/<path under bench>/page_XXXX.json
 
 SUITES: dict[str, dict[str, Any]] = {
     # Secondary regression set (native-text PDFs, fully translated pages). Replaced `multi` on 2026-12-03:
     # t03/t06b (a few items on huge pages), t08/t11 (scanned parts lists) and t10 (no translation) dropped.
     "native": {"base": BENCH / "suite-multi", "dirs": ["t01", "t02", "t04", "t05", "t07", "t09"]},
-    "jis": {"base": BENCH / "jis-acq", "dirs": ["work_690842b"]},
+    # tag = data version (inputs + ground truth); bump it when either changes so result names never collide.
+    # r2 (2026-12-03): ground truth in required/ added.
+    "jis": {"base": BENCH / "jis-acq", "dirs": ["work_690842b"], "tag": "r2"},
     # Main suite since 2026-12-03: complex technical pages only (outlined-vector CAD, dense tables,
     # scans with old OCR layers, rotated chart labels). See dev/BENCHMARKS.md §2.
-    "core": {"paths": {
+    "core": {"tag": "r2", "paths": {
         "jis": BENCH / "jis-acq" / "work_690842b",
         "airtac": BENCH / "suite-core" / "airtac",
         "misumi": BENCH / "suite-core" / "misumi",
@@ -94,7 +98,13 @@ METRICS: dict[str, tuple[str | None, float]] = {
     "pdf_pipes": ("down", 0),
     "manual_boxes": ("down", 0),
     "repeat_items": (None, 0),
+    "required": (None, 0),
+    "required_unspanned": ("down", 0),
+    "required_uncovered": ("down", 0),
 }
+
+# metrics computed from spans only: valid in `run --prepare` too
+PREPARE_METRICS = {"spans", "rule_crossing_spans", "pipe_spans", "noise_spans", "ocr_conf", "required", "required_unspanned"}
 
 WARN_TYPE = re.compile(r"\((OVERFLOW|TINY_FONT|BOX_COLLISION|OUT_OF_BOUNDS)\)")
 HINT_COUNT = re.compile(r"\(UNTRANSLATED_HINT\): (\d+) source span")
@@ -134,8 +144,77 @@ def _run_cli(src: Path, *args: str, allow_fail: bool = False) -> str:
     return proc.stdout
 
 
+# ----------------------------------------------------------------------------------------------- ground truth
+def _gt_dir(src_wd: Path) -> Path:
+    return REQUIRED / src_wd.resolve().relative_to(BENCH.resolve())
+
+
+def _required(src_wd: Path, page: int) -> list[dict[str, Any]] | None:
+    """Hand-checked regions that must be translated (see REQUIRED), or None when the page has no ground truth."""
+    f = _gt_dir(src_wd) / f"page_{page:04d}.json"
+    if not f.is_file():
+        return None
+    return json.loads(f.read_text(encoding="utf-8"))["regions"]
+
+
+def _tokens(text: str) -> list[str]:
+    toks = re.findall(r"[a-z0-9]+", text.lower())
+    long = [t for t in toks if len(t) >= 2]
+    return long or toks
+
+
+def _text_found(gt_text: str, span_texts: list[str]) -> bool:
+    """>= 70% of the region's words appear (exactly, glued together, or with OCR typos at ratio >= 0.8) inside it."""
+    want = _tokens(gt_text)
+    have = [t for txt in span_texts for t in _tokens(txt)]
+    if not want:
+        return True
+    glued = "".join(have)  # OCR often glues words ("Thruhole", "Bore sizeltem")
+    if "".join(want) in glued:
+        return True
+    hit = 0
+    for w in want:
+        if w in have or any((len(w) >= 3 and w in h) or difflib.SequenceMatcher(None, w, h).ratio() >= 0.8 for h in have):
+            hit += 1
+    return hit >= 0.7 * len(want)
+
+
+def _inside(span_box: list[int], region: list[int], frac: float = 0.5) -> bool:
+    x1, y1, x2, y2 = span_box
+    ix = max(0, min(x2, region[2]) - max(x1, region[0]))
+    iy = max(0, min(y2, region[3]) - max(y1, region[1]))
+    return ix * iy >= frac * max(1, (x2 - x1) * (y2 - y1))
+
+
+def _required_unspanned(spans: list[dict[str, Any]], regions: list[dict[str, Any]]) -> int:
+    """Prepare recall: regions whose English text is not readable from the spans that lie inside them."""
+    missed = 0
+    for r in regions:
+        inside = sorted((s for s in spans if _inside(s["box"], r["box"])), key=lambda s: (s["box"][1], s["box"][0]))
+        if not _text_found(r["text"], [s["text"] for s in inside]):
+            missed += 1
+    return missed
+
+
+def _required_uncovered(wd: Path, page: int, regions: list[dict[str, Any]]) -> int:
+    """Render coverage: regions less than half covered by the boxes the renderer actually translated."""
+    lay = json.loads((wd / "rendered" / f"page_{page:04d}_layout.json").read_text(encoding="utf-8"))
+    boxes = [rec["box"] for rec in lay.get("translated", [])]
+    missed = 0
+    for r in regions:
+        x1, y1, x2, y2 = r["box"]
+        if x2 <= x1 or y2 <= y1:
+            continue
+        mask = np.zeros((y2 - y1, x2 - x1), dtype=bool)
+        for bx1, by1, bx2, by2 in boxes:
+            mask[max(0, by1 - y1):max(0, by2 - y1), max(0, bx1 - x1):max(0, bx2 - x1)] = True
+        if mask.mean() < 0.5:
+            missed += 1
+    return missed
+
+
 # ----------------------------------------------------------------------------------------------- layer metrics
-def _prepare_metrics(wd: Path, page: int) -> dict[str, Any]:
+def _prepare_metrics(wd: Path, page: int, src_wd: Path) -> dict[str, Any]:
     sys.path.insert(0, str(REPO / "tools" / "src"))
     from span_quality import is_noise_span  # noqa: PLC0415
 
@@ -154,13 +233,18 @@ def _prepare_metrics(wd: Path, page: int) -> dict[str, Any]:
                 crossing += 1
                 break
     confs = [s["conf"] for s in spans if s.get("source") == "ocr" and s.get("conf") is not None]
-    return {
+    row = {
         "spans": len(spans),
         "rule_crossing_spans": crossing,
         "pipe_spans": sum("|" in s["text"] for s in spans),
         "noise_spans": sum(1 for s in spans if is_noise_span(s)),
         "ocr_conf": round(statistics.mean(confs), 2) if confs else 0.0,
     }
+    regions = _required(src_wd, page)
+    if regions is not None:
+        row["required"] = len(regions)
+        row["required_unspanned"] = _required_unspanned(spans, regions)
+    return row
 
 
 def _typography(wd: Path, page: int) -> dict[str, Any]:
@@ -272,21 +356,45 @@ def _check(exp: dict[str, Any], wd: Path, page: int, row: dict[str, Any]) -> tup
     return False, f"unknown check {kind!r}"
 
 
-_RENDER_CHECKS = {"item_min_size", "max_metric"}
+def _is_render_check(exp: dict[str, Any]) -> bool:
+    if exp["check"] == "item_min_size":
+        return True
+    return exp["check"] == "max_metric" and exp["metric"] not in PREPARE_METRICS
+
+
+def _page_patterns(exp: dict[str, Any]) -> list[str]:
+    return exp["page"] if isinstance(exp["page"], list) else [exp["page"]]
+
+
+def _exp_key(e: dict[str, Any]) -> tuple[str, str, str]:
+    return (json.dumps(e["page"]), e["check"], e.get("note", ""))
+
+
+def _exp_label(e: dict[str, Any], before: bool | None = None) -> str:
+    """PASS / FAIL / XFAIL (known open bug) / XPASS (open bug now fixed: drop the xfail flag) / REGRESSED."""
+    if e.get("xfail"):
+        return "**XPASS** (fixed: remove `xfail`)" if e["pass"] else "XFAIL"
+    if e["pass"]:
+        return "PASS"
+    return "**REGRESSED**" if before else "FAIL"
 
 
 def _run_expectations(
     suite: str, pages: dict[str, dict[str, Any]], dirs: dict[str, Path], mode: str
 ) -> list[dict[str, Any]]:
-    """Evaluate dev/bench_expectations.json; a '*' page check passes only if it holds on every page."""
+    """Evaluate dev/bench_expectations.json; a pattern page check passes only if it holds on every matching page.
+
+    `xfail: true` marks a known open bug: it is expected to fail, is reported as XFAIL, and an XPASS proves the fix.
+    """
     if not EXPECTATIONS.is_file():
         return []
     spec = json.loads(EXPECTATIONS.read_text(encoding="utf-8")).get(suite, [])
     out = []
     for exp in spec:
-        if mode == "prepare" and exp["check"] in _RENDER_CHECKS:
+        if mode == "prepare" and _is_render_check(exp):
             continue
-        targets = [k for k in pages if fnmatch.fnmatchcase(k, exp["page"])]
+        pats = _page_patterns(exp)
+        targets = [k for k in pages if any(fnmatch.fnmatchcase(k, pt) for pt in pats)]
         if not targets:
             out.append({**exp, "pass": False, "detail": "page not in run"})
             continue
@@ -297,7 +405,7 @@ def _run_expectations(
             ok, detail = _check(exp, dirs[dname], int(p), pages[key])
             if not ok:
                 fails.append(f"{key}: {detail}")
-        if any(c in exp["page"] for c in "*?["):
+        if len(pats) > 1 or any(c in pats[0] for c in "*?["):
             detail = f"all {len(targets)} page(s) ok" if not fails else "; ".join(fails[:5])
         out.append({**exp, "pass": not fails, "detail": detail})
     return out
@@ -324,7 +432,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     try:
         label = args.label or (commit + ("-dirty" if dirty else ""))
         official = not dirty and not args.label
-        out = (RESULTS if official else SCRATCH) / f"{args.suite}_{label}{'_prep' if args.prepare else ''}"
+        name = args.suite + (f"-{suite['tag']}" if suite.get("tag") else "")  # tag = data version of the suite
+        out = (RESULTS if official else SCRATCH) / f"{name}_{label}{'_prep' if args.prepare else ''}"
         if out.exists():
             if not args.force:
                 print(f"ERROR: {out} exists; results are never overwritten (pass --force for scratch runs).")
@@ -338,8 +447,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         pages: dict[str, dict[str, Any]] = {}
         dirs: dict[str, Path] = {}
         input_hash: dict[str, str] = {}
+        required_hash: dict[str, str] = {}
         for dname, src_wd in _suite_dirs(suite).items():
             input_hash[dname] = _sha_files(_input_files(src_wd))
+            gt_files = list(_gt_dir(src_wd).glob("page_*.json"))
+            if gt_files:
+                required_hash[dname] = _sha_files(gt_files)
             wd = tmp / "work" / dname
             if args.prepare:
                 man = json.loads((src_wd / "manifest.json").read_text(encoding="utf-8"))
@@ -351,7 +464,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             page_nums = sorted(int(p.stem.split("_")[1]) for p in (wd / "pages").glob("page_*_spans.json"))
             if args.prepare:
                 for p in page_nums:
-                    pages[f"{dname}/p{p}"] = _prepare_metrics(wd, p)
+                    pages[f"{dname}/p{p}"] = _prepare_metrics(wd, p, src_wd)
                 continue
             # schema errors (e.g. GROUP_SPREAD) exit non-zero but are measured, not fatal
             warns = _render_warnings(_run_cli(src, "--mode", "render", "--work-dir", str(wd), allow_fail=True))
@@ -360,8 +473,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             pdfm = _pdf_metrics(pdf)
             tr_pages = sorted(int(p.stem.split("_")[1]) for p in (wd / "translations").glob("page_*.json"))
             for p in tr_pages:
-                row = _prepare_metrics(wd, p)
+                row = _prepare_metrics(wd, p, src_wd)
                 row.update(_typography(wd, p))
+                regions = _required(src_wd, p)
+                if regions is not None:
+                    row["required_uncovered"] = _required_uncovered(wd, p, regions)
                 for k in ("OVERFLOW", "TINY_FONT", "BOX_COLLISION", "OUT_OF_BOUNDS", "errors", "untranslated_spans"):
                     row[k] = warns.get(p, Counter()).get(k, 0)
                 row["outside_changed_px"] = _outside_changed(wd, p)
@@ -389,6 +505,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "mode": "prepare" if args.prepare else "render",
             "engine_src_hash": _sha_files(list(src.glob("*.py"))),
             "input_hash": input_hash,
+            "required_hash": required_hash,
             "date": _dt.datetime.now().isoformat(timespec="seconds"),
             "note": args.note,
         }
@@ -399,12 +516,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         )
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(stage), str(out))
-        failed = [e for e in expectations if not e["pass"]]
+        hard = [e for e in expectations if not e.get("xfail")]
+        known = [e for e in expectations if e.get("xfail")]
         print(f"[{args.suite}] {label} -> {out}")
         print("totals: " + ", ".join(f"{k}={totals[k]}" for k in METRICS if k in totals))
-        print(f"expectations: {len(expectations) - len(failed)}/{len(expectations)} pass")
-        for e in failed:
-            print(f"  FAIL {e['page']} {e['check']}: {e['detail']}  ({e.get('note', '')})")
+        print(f"expectations: {sum(e['pass'] for e in hard)}/{len(hard)} pass"
+              + (f" | open bugs (xfail): {sum(not e['pass'] for e in known)}/{len(known)} still failing" if known else ""))
+        for e in expectations:
+            if not e["pass"] or e.get("xfail"):
+                print(f"  {_exp_label(e).replace('**', '')} {e['page']} {e['check']}: {e['detail']}  ({e.get('note', '')})")
         return 0
     finally:
         if args.rev is not None:
@@ -473,6 +593,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print(f"ERROR: inputs differ in {diff}: tool and data changes would be mixed. Re-run the baseline on the same "
               "inputs (run --rev <commit>), or pass --allow-input-change for a documented re-baseline.")
         return 2
+    if ma.get("required_hash", {}) != mb.get("required_hash", {}) and not args.allow_input_change:
+        print("ERROR: ground truth (required/) differs between the runs: coverage metrics are not comparable. "
+              "Re-run the baseline with the current ground truth.")
+        return 2
     xa = json.loads((da / "metrics.json").read_text(encoding="utf-8"))
     xb = json.loads((db / "metrics.json").read_text(encoding="utf-8"))
     out = Path(args.out) if args.out else SCRATCH / f"compare_{da.name}__{db.name}"
@@ -506,12 +630,11 @@ def cmd_compare(args: argparse.Namespace) -> int:
                     worse_pages.append(f"{key}:{k}")
                 elif v == "better":
                     better_pages.append(f"{key}:{k}")
-    ea = {(e["page"], e["check"], e.get("note", "")): e["pass"] for e in xa.get("expectations", [])}
+    ea = {_exp_key(e): e["pass"] for e in xa.get("expectations", [])}
     lines += ["", "## Expectations (B)", ""]
     for e in xb.get("expectations", []):
-        before = ea.get((e["page"], e["check"], e.get("note", "")))
-        flag = "PASS" if e["pass"] else ("**REGRESSED**" if before else "FAIL")
-        lines.append(f"- {flag} `{e['page']}` {e['check']}: {e['detail']} — {e.get('note', '')}")
+        before = ea.get(_exp_key(e))
+        lines.append(f"- {_exp_label(e, before)} `{e['page']}` {e['check']}: {e['detail']} — {e.get('note', '')}")
 
     changed_pages: list[str] = []
     if ma["mode"] == "render":
@@ -545,13 +668,60 @@ def cmd_compare(args: argparse.Namespace) -> int:
     lines += [f"- `{p}`: " for p in changed_pages]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    regressed = [e for e in xb.get("expectations", []) if not e["pass"] and ea.get((e["page"], e["check"], e.get("note", "")))]
+    regressed = [e for e in xb.get("expectations", []) if not e["pass"] and ea.get(_exp_key(e))]
+    fixed = [e for e in xb.get("expectations", []) if e.get("xfail") and e["pass"] and not ea.get(_exp_key(e))]
     print(f"report -> {out / 'report.md'}")
     print(f"pages with pixel changes: {len(changed_pages)} | metric better: {len(better_pages)} | metric WORSE: {len(worse_pages)}"
-          f" | totals WORSE: {worse_total} | expectations regressed: {len(regressed)}")
+          f" | totals WORSE: {worse_total} | expectations regressed: {len(regressed)} | open bugs fixed (XPASS): {len(fixed)}")
     for w in worse_pages[:30]:
         print(f"  WORSE {w}")
     return 1 if (worse_pages or regressed) else 0
+
+
+def cmd_seed_required(args: argparse.Namespace) -> int:
+    """Draft required/<work dir>/page_XXXX.json from a checked translation + its render; a human reviews every entry.
+
+    Seeds one region per translated item (span union, English text from the spans), per repeat-rule match and per
+    manual `box` item (text left empty: fill it in). Labels nobody translated must be ADDED by hand: that is the point.
+    """
+    wd = Path(args.dir)
+    for tf in sorted((wd / "translations").glob("page_*.json")):
+        page = int(tf.stem.split("_")[1])
+        out = _gt_dir(wd) / f"page_{page:04d}.json"
+        if out.exists() and not args.force:
+            print(f"skip {out} (exists)")
+            continue
+        spans = {s["id"]: s for s in json.loads((wd / "pages" / f"page_{page:04d}_spans.json").read_text(encoding="utf-8"))["spans"]}
+        tr = json.loads(tf.read_text(encoding="utf-8"))
+        regions: list[dict[str, Any]] = []
+        used: set[str] = set()
+        for it in tr.get("items", []):
+            sids = [s for s in it.get("span_ids") or [] if s in spans]
+            if sids:
+                bs = [spans[s]["box"] for s in sids]
+                box = [min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)]
+                text = " ".join(spans[s]["text"] for s in sids)
+                used.update(sids)
+                regions.append({"box": box, "text": text, "src": f"item {it['id']}"})
+            elif it.get("box"):
+                regions.append({"box": it["box"], "text": "", "src": f"manual {it['id']}", "todo": "fill English text"})
+        lay_f = wd / "rendered" / f"page_{page:04d}_layout.json"
+        if lay_f.is_file():
+            for rec in json.loads(lay_f.read_text(encoding="utf-8")).get("translated", []):
+                if not str(rec["id"]).startswith("RP"):
+                    continue
+                x1, y1, x2, y2 = rec["box"]
+                inside = [s for sid, s in spans.items() if sid not in used
+                          and x1 <= (s["box"][0] + s["box"][2]) / 2 <= x2 and y1 <= (s["box"][1] + s["box"][3]) / 2 <= y2]
+                inside.sort(key=lambda s: (s["box"][1], s["box"][0]))
+                if inside:
+                    used.update(s["id"] for s in inside)
+                    regions.append({"box": rec["box"], "text": " ".join(s["text"] for s in inside), "src": f"repeat {rec['id']}"})
+        out.parent.mkdir(parents=True, exist_ok=True)
+        body = ",\n".join("  " + json.dumps(r, ensure_ascii=False) for r in regions)
+        out.write_text(f'{{\n "page": {page},\n "regions": [\n{body}\n ]\n}}\n', encoding="utf-8")
+        print(f"{out}: {len(regions)} region(s), {sum('todo' in r for r in regions)} to fill")
+    return 0
 
 
 def main() -> int:
@@ -574,6 +744,10 @@ def main() -> int:
     c.add_argument("--out", help="report dir (default: scratch/compare_<A>__<B>)")
     c.add_argument("--allow-input-change", action="store_true", help="compare runs on different inputs (re-baseline)")
     c.set_defaults(func=cmd_compare)
+    sr = sub.add_parser("seed-required", help="draft ground-truth required regions for a frozen work dir")
+    sr.add_argument("dir")
+    sr.add_argument("--force", action="store_true", help="overwrite existing drafts")
+    sr.set_defaults(func=cmd_seed_required)
     args = ap.parse_args()
     return int(args.func(args))
 

@@ -18,6 +18,12 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
   - Bộ phụ `native` (14 trang PDF chữ gốc) thay bộ `multi`.
   - Mốc mới: `core_690842b` và `native_690842b`, kèm cặp so với v0.3.0.
   - Kiểm tra đạt/không đạt nhận mẫu trang (`jis/*`).
+- **Đáp án cho bộ `core` (dành cho phát triển):**
+  - 1235 vùng bắt buộc phải dịch trên 23 trang, có cả chữ mà công cụ bỏ sót hoàn toàn.
+  - Hai chỉ số mới: `required_unspanned` (prepare đọc được chữ của vùng hay không) và `required_uncovered` (chữ tiếng Anh còn nguyên trên ảnh).
+  - Kiểm tra `xfail` cho 12 lỗi đang mở; sửa được lỗi nào thì báo XPASS.
+  - Lệnh `seed-required` dùng để lập đáp án khi thêm trang.
+  - Mốc mới: `core-r2_5b93e28`.
 
 ### Fixed
 - **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`. Prepare lại cả 14 trang JIS: vùng chữ chứa `|` 56 → 0, ký tự `|` lọt vào lớp chữ PDF 20 → 0, mục `box` thủ công 18 → 16, và tiêu đề bảng trước bị bỏ sót (`Bore size\Item`) nay được quy tắc `repeat` dịch tự động.

@@ -12,6 +12,7 @@ no-upload-dev\bench\                 # cục bộ, bị gitignore, giữ lâu d�
   suite-multi\t01..t11, t06b         # dữ liệu vào bộ native (t01 t02 t04 t05 t07 t09) và bộ multi cũ (đóng băng)
   jis-acq\JIS-Cylinder-ACQ-Series-test.pdf
   jis-acq\work_690842b\              # dữ liệu vào JIS của bộ core và bộ jis (đóng băng, prepare bằng 690842b)
+  required\<đường dẫn thư mục>\       # ĐÁP ÁN: vùng bắt buộc phải dịch của từng trang (page_XXXX.json), ngoài thư mục đóng băng
 no-upload-dev\test-pdf-core\         # PDF gốc của bộ core + SOURCES.md (nguồn tải, trang được chọn)
   jis-acq\work\                      # dữ liệu cũ (prepare b49978d), chỉ để tra lịch sử
   results\<bộ>_<commit>\             # kết quả CHÍNH THỨC: meta.json, metrics.json, snap\ (ảnh trang)
@@ -22,7 +23,7 @@ dev\benchmarks\legacy\               # số liệu của bộ đo cũ
 dev\bench_expectations.json          # các kiểm tra đạt/không đạt (lỗi đã sửa không được quay lại)
 ```
 
-`run` tự quyết định chỗ ghi: mã **đã commit và sạch** (`tools\src` không có thay đổi) mà không đặt `--label` → `results\<bộ>_<commit>\`; mọi trường hợp khác → `scratch\`. Kết quả chính thức **không bao giờ bị ghi đè**.
+`run` tự quyết định chỗ ghi: mã **đã commit và sạch** (`tools\src` không có thay đổi) mà không đặt `--label` → `results\<bộ>[-<tag>]_<commit>\`; mọi trường hợp khác → `scratch\`. `tag` là phiên bản dữ liệu của bộ (dữ liệu vào + đáp án, khai báo trong `SUITES`), hiện là `core-r2` và `jis-r2`. Kết quả chính thức **không bao giờ bị ghi đè**.
 
 ## 2. Các bộ dữ liệu
 
@@ -71,6 +72,9 @@ Mỗi trang được đo 4 tầng. "Hướng": ↓ thấp hơn là tốt, ↑ ca
 | render | `untranslated_spans` | **số vùng chữ** gốc còn tiếng Anh (không phải số trang) | ↓ | 0 |
 | render | `outside_changed_px` | điểm ảnh bị đổi **ngoài mọi khung dịch** (+4px): phần trang không dịch phải giữ nguyên | ↓ | 50 |
 | pdf | `pdf_chars`, `pdf_nul`, `pdf_pipes` | ký tự trong lớp chữ tìm kiếm, ký tự NUL, `\|` lọt vào | –, ↓, ↓ | 0 |
+| prepare | `required` | số vùng trong đáp án | – | |
+| prepare | `required_unspanned` | vùng đáp án mà các vùng chữ nằm trong nó **không đọc ra được** ≥70% số từ (chấp nhận lỗi OCR nhẹ, từ dính liền): prepare bỏ sót, gộp ô, hoặc ra chữ rác | ↓ | 0 |
+| render | `required_uncovered` | vùng đáp án bị các khung đã dịch phủ **dưới 50%**: chữ tiếng Anh còn nguyên trên ảnh | ↓ | 0 |
 | công sức | `manual_boxes` | mục dùng `box` không có `span_ids` (người dịch phải tự vẽ khung) | ↓ | 0 |
 | công sức | `repeat_items` | mục sinh từ quy tắc `repeat` | – | |
 
@@ -79,11 +83,25 @@ Giới hạn đã biết của các chỉ số:
 - `shrunk` và `cohort_spread` chỉ tính mục có `span_ids`. Đổi một mục từ `box` sang `span_ids` có thể làm chúng nhích lên dù trang đẹp hơn.
 - Cảnh báo do chính công cụ phát ra: khi sửa ngưỡng cảnh báo thì chỉ số đổi mà chất lượng không đổi. Ghi rõ điều đó trong ghi chú khi gặp.
 - Chưa đo được mực chữ Anh còn sót bên trong khung đã xóa (khó tách khỏi chữ Việt vẽ đè); phần này vẫn dựa vào ảnh ghép.
+- `untranslated_spans` chỉ đếm vùng chữ **mà công cụ tìm thấy**; chữ bị bỏ sót hoàn toàn chỉ lộ ra ở `required_unspanned` và `required_uncovered`.
+- Bản dịch đóng băng nên `required_uncovered` chỉ đổi khi công cụ áp bản dịch khác đi (vd `repeat` khớp được nhiều vùng hơn, hoặc prepare tìm thêm vùng chữ khớp một quy tắc `repeat`), hoặc khi công cụ làm rơi mục.
 - `outside_changed_px` = 8 ở t08 trang 1 của bộ `multi` cũ (có từ trước 690842b): dấu thanh của dòng đầu mục `d` nhô lên trên khung khoảng 5px.
 
 ## 4. Kiểm tra đạt/không đạt (`dev\bench_expectations.json`)
 
-Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu), `max_metric`. Trang `*` nghĩa là phải đúng trên mọi trang. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
+Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
+
+**Lỗi đang mở** ghi thành kiểm tra có `"xfail": true` (note bắt đầu bằng `MỞ:`). Chúng được báo `XFAIL` và không tính là hỏng. Khi một bản sửa làm kiểm tra đó đạt, `run`/`compare` báo **XPASS**: đó là bằng chứng đã sửa được lỗi. Sau đó bỏ cờ `xfail` để nó thành kiểm tra chặn hồi quy.
+
+## 4b. Đáp án (`no-upload-dev\bench\required\`)
+
+Mỗi trang của `core` có một danh sách **vùng bắt buộc phải dịch**: `{"box": [x1,y1,x2,y2], "text": "<chữ tiếng Anh đúng>", "src": "<nguồn>"}`, tọa độ pixel 250 DPI. Đáp án nằm ngoài thư mục đóng băng; `meta.json` lưu `required_hash`, và `compare` từ chối so hai lần chạy khác đáp án.
+
+Cách lập (đã làm cho 23 trang, 1235 vùng; làm lại như vậy khi thêm trang):
+1. `python dev\bench.py seed-required <thư mục>`: tạo bản nháp từ bản dịch đã kiểm tra. Mỗi mục thành một vùng, mỗi vùng khớp `repeat` thành một vùng; mục `box` thủ công để trống chữ (`todo`).
+2. Điền chữ tiếng Anh **đúng** (không chép chữ OCR rác) cho mọi vùng `todo` và mọi vùng gieo từ chữ rác.
+3. Rà các vùng chữ trong `page_XXXX_ai.txt` chưa được phủ và **xem ảnh trang** để thêm chữ bị sót hoàn toàn (nhãn không có trong lớp chữ, nhãn chéo, chữ trong icon). Không đưa vào: mã, ký hiệu, số, đơn vị, logo, chữ in trên thân sản phẩm.
+4. Sửa đáp án là đổi dữ liệu: tăng `tag` của bộ và chạy lại mốc cho cả mã cũ lẫn mã mới.
 
 ## 5. Quy trình bắt buộc khi sửa `tools\src\`
 
@@ -101,9 +119,26 @@ Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, 
 Khi buộc phải đổi dữ liệu vào (prepare mới làm đổi ID vùng chữ, sửa bản dịch, thêm tài liệu):
 - Tạo thư mục dữ liệu mới, **không sửa thư mục cũ** (ví dụ `jis-acq\work_690842b`), rồi cập nhật `SUITES` trong `dev\bench.py`.
 - Chạy **cả mã cũ** (`--rev <commit trước>`) lẫn mã mới trên dữ liệu mới để có cặp so sánh cùng dữ liệu. Ghi vào bảng là "đổi mốc", không nối tiếp các dòng trước.
-- Mỗi kết quả lưu `input_hash` theo từng thư mục; hai kết quả khác `input_hash` thì không được đặt cạnh nhau như so sánh tiến bộ.
+- Mỗi kết quả lưu `input_hash` và `required_hash` theo từng thư mục; hai kết quả khác một trong hai mã băm thì không được đặt cạnh nhau như so sánh tiến bộ.
+- Tăng `tag` của bộ trong `SUITES` (`r2` → `r3`) để tên kết quả mới không trùng kết quả cũ.
 
 ## 7. Kết quả chính thức (bộ đo `dev\bench.py`)
+
+### 7.0 Mốc hiện hành: `core-r2` (dữ liệu `core` + đáp án 1235 vùng)
+
+Từ đây so mọi thay đổi với `core-r2_<HEAD>`. Engine của 5b93e28 giống hệt 690842b (chỉ khác `dev/` và README).
+
+| Kết quả | rule_cross | shrunk | spread | OVERFLOW | TINY | outside_px | required_unspanned | required_uncovered | Kiểm tra | Lỗi mở (xfail) |
+| :-- | --: | --: | --: | --: | --: | --: | --: | --: | :-: | :-: |
+| `core-r2_dd6b5f1` (v0.3.0) | 200 | 12 | 0.134 | 1 | 15 | 131 | 41 | 57 | 9/12 | 12 còn hỏng |
+| `core-r2_5b93e28` | 200 | 8 | 0.120 | 0 | 5 | 114 | 41 | 55 | 12/12 | 12 còn hỏng |
+| `core-r2_dd6b5f1_prep` (v0.3.0) | 212 | | | | | | 46 | | 2/7 | 7 còn hỏng |
+| `core-r2_5b93e28_prep` | 200 | | | | | | 41 | | 7/7 | 7 còn hỏng |
+
+- Hai chỉ số đáp án tự thấy cải tiến của 690842b mà không cần kiểm tra viết riêng: `required_unspanned` khi prepare lại 46 → 41 (JIS p1 2 → 0, p7 5 → 2: tách `|` trả lại chữ đúng cho ô), `required_uncovered` 57 → 55 (JIS p4, p8: nhãn không còn tràn hay rơi khỏi khung).
+- 41 vùng prepare không đọc được: JHF p42 18 (nhãn CAD vector), NASA p54 9 (OCR cũ rác, nhãn xoay/chéo), Misumi 6 (icon raster, ô gộp), JIS 5 (nhãn trục xoay, ký hiệu dính chữ, OCR sai), AirTAC 2 (ô gộp, nhãn sót), JHF p9 1 (nhãn `("-H" OPTION SHOWN)` dạng vector).
+- 55 vùng còn tiếng Anh trên ảnh: JIS 48 (`Thru.hole`, `Stroke<100`, `Without magnet` dính trong vùng chữ lớn hơn nên quy tắc `repeat` không khớp), NASA p54 3 nhãn chéo, Misumi 3 icon, AirTAC p9 1.
+- 12 lỗi mở ghi bằng `xfail` trong `bench_expectations.json`; sửa được lỗi nào thì `compare` báo XPASS.
 
 ### 7.1 Đổi mốc 2026-12-03: bộ chính `core`, bộ phụ `native`
 
