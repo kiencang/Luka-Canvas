@@ -1,0 +1,113 @@
+"""Text a digital page draws outside its text layer (outlined CAD lettering, text in pictures)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import pymupdf
+from PIL import Image, ImageDraw, ImageFont
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "tools" / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from layerless_text import _absorb_neighbours, _has_word, ocr_layerless_text  # noqa: E402
+from ocr_parser import find_tesseract_bin  # noqa: E402
+from prepare_engine import prepare_pdf  # noqa: E402
+
+FONT = REPO_ROOT / "tools" / "assets" / "fonts" / "NotoSans-Regular.ttf"
+
+
+def _tesseract() -> tuple[Path, Path] | None:
+    try:
+        return find_tesseract_bin(REPO_ROOT)
+    except FileNotFoundError:
+        return None
+
+
+def _piece(box: list[int], text: str) -> dict:
+    return {"box": list(box), "text": text, "conf": 90.0, "words": [box + [text]]}
+
+
+class TestFilters(unittest.TestCase):
+    def test_word_filter(self) -> None:
+        self.assertTrue(_has_word("ROD"))
+        self.assertTrue(_has_word("(2 PLACES 180° APART)"))
+        self.assertFalse(_has_word("AAA"))  # arrowheads read as letters
+        self.assertFalse(_has_word("KK 0.13"))  # dimension codes
+        self.assertFalse(_has_word("NPT"))  # no vowel: a code, not a word
+
+    def test_same_line_pieces_join_the_anchor_in_reading_order(self) -> None:
+        anchor = _piece([477, 826, 579, 846], "LOCATION")
+        others = [_piece([594, 828, 618, 844], "OF"), _piece([440, 828, 460, 846], "C"),
+                  _piece([700, 826, 760, 846], "far"), _piece([480, 900, 560, 920], "below")]
+        while _absorb_neighbours(anchor, others):
+            pass
+        self.assertEqual(anchor["text"], "C LOCATION OF")
+        self.assertEqual(anchor["box"], [440, 826, 618, 846])
+        self.assertEqual([o["text"] for o in others], ["far", "below"])
+
+    def test_much_taller_neighbour_is_not_joined(self) -> None:
+        anchor = _piece([100, 100, 200, 118], "BORE")
+        others = [_piece([205, 90, 240, 130], "Big")]
+        self.assertFalse(_absorb_neighbours(anchor, others))
+
+
+def _label_png(text: str, size: int = 34) -> bytes:
+    font = ImageFont.truetype(str(FONT), size)
+    w = int(font.getlength(text)) + 20
+    im = Image.new("RGB", (w, size + 20), "white")
+    ImageDraw.Draw(im).text((10, 5), text, font=font, fill="black")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@unittest.skipIf(_tesseract() is None or not FONT.is_file(), "portable Tesseract or bundled font not available")
+class TestLayerlessOcr(unittest.TestCase):
+    def test_masked_native_text_is_not_read_again(self) -> None:
+        exe, td = _tesseract()
+        font = ImageFont.truetype(str(FONT), 40)
+        im = Image.new("RGB", (1400, 500), "white")
+        dr = ImageDraw.Draw(im)
+        dr.text((60, 60), "Native heading text", font=font, fill="black")
+        dr.text((60, 300), "MOUNTING HOLES", font=font, fill="black")
+        dr.line([(700, 0), (700, 500)], fill="black", width=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / "p.png"
+            im.save(png)
+            found = ocr_layerless_text(png, [[55, 55, 520, 115]], exe, td)
+        texts = [sp["text"] for sp, _ in found]
+        self.assertEqual(texts, ["MOUNTING HOLES"])
+        self.assertEqual(found[0][0]["source"], "ocr")
+        self.assertNotIn("words", found[0][0])
+
+    def test_prepare_adds_picture_text_to_a_digital_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "doc.pdf"
+            doc = pymupdf.open()
+            page = doc.new_page(width=595, height=842)
+            body = " ".join(["The cylinder body carries the native text layer of this page."] * 6)
+            page.insert_textbox(pymupdf.Rect(50, 50, 545, 300), body, fontsize=11)
+            page.insert_image(pymupdf.Rect(60, 500, 300, 540), stream=_label_png("CLEARANCE HOLES"))
+            doc.save(pdf)
+            doc.close()
+            prepare_pdf(pdf, Path(tmp) / "work", project_root=REPO_ROOT)
+            data = json.loads((Path(tmp) / "work" / "pages" / "page_0001_spans.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["mode"], "digital")
+        ocr = [s for s in data["spans"] if s["source"] == "ocr"]
+        self.assertEqual([s["text"] for s in ocr], ["CLEARANCE HOLES"])
+        x1, y1, x2, y2 = ocr[0]["box"]
+        self.assertTrue(60 * 250 / 72 - 5 <= x1 and y1 >= 500 * 250 / 72 - 5 and y2 <= 540 * 250 / 72 + 5)
+        self.assertIn("size_px", ocr[0]["style"])
+        self.assertTrue(all(s["source"] == "native" for s in data["spans"] if s["box"][1] < 300 * 250 / 72))
+
+
+if __name__ == "__main__":
+    unittest.main()

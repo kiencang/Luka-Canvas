@@ -15,6 +15,7 @@ import numpy as np
 import pymupdf
 from PIL import Image
 
+from layerless_text import ocr_layerless_text
 from layout_barriers import extract_vector_barriers
 from ocr_parser import find_tesseract_bin, group_words_into_spans, is_likely_keep, run_tesseract_tsv
 from ocr_style import apply_page_styles, measure_page_spans, regular_stroke_ratio
@@ -396,10 +397,24 @@ def _rotated_worker(args: tuple[str, str, str, int, int]) -> tuple[list[tuple[di
         return [], f"{type(exc).__name__}: {exc}"
 
 
+def _layerless_worker(
+    args: tuple[str, list[list[int]], list[list[float]], str, str, int, int],
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
+    """Top-level picklable worker: text a digital page draws outside its native text layer."""
+    png_str, boxes, v_lines, exe_str, td_str, timeout_s, omp_threads = args
+    try:
+        return ocr_layerless_text(Path(png_str), boxes, Path(exe_str), Path(td_str), v_lines=v_lines,
+                                  timeout_seconds=timeout_s, omp_threads=omp_threads), None
+    except Exception as exc:  # noqa: BLE001 - layerless text is a bonus; never abort prepare over it
+        return [], f"{type(exc).__name__}: {exc}"
+
+
 def _ocr_task(task: tuple[str, tuple[Any, ...]]) -> Any:
-    """Dispatch one pool task: ("page", page-OCR args) or ("rot", vertical-label args)."""
+    """Dispatch one pool task: ("page", page-OCR args), ("rot", vertical-label args) or ("lay", layerless args)."""
     kind, args = task
-    return _ocr_worker(args) if kind == "page" else _rotated_worker(args)
+    if kind == "page":
+        return _ocr_worker(args)
+    return _rotated_worker(args) if kind == "rot" else _layerless_worker(args)
 
 
 def prepare_pdf(
@@ -452,6 +467,7 @@ def prepare_pdf(
     staged: list[dict[str, Any]] = []
     ocr_jobs: list[tuple[int, str]] = []
     rot_jobs: list[tuple[int, str]] = []
+    lay_jobs: list[tuple[int, str]] = []
 
     with pymupdf.open(abs_pdf) as doc:
         total_pages = len(doc)
@@ -514,12 +530,16 @@ def prepare_pdf(
                 ocr_jobs.append((len(staged) - 1, str(png_path)))
             if scan_page:
                 rot_jobs.append((len(staged) - 1, str(png_path)))
+            elif native_spans:
+                # Digital page: look for outlined CAD lettering and text in pictures outside the text layer.
+                lay_jobs.append((len(staged) - 1, str(png_path)))
 
     ocr_results: dict[int, tuple[list[dict[str, Any]], str | None]] = {}
     rot_results: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-    if ocr_jobs or rot_jobs:
+    lay_results: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    if ocr_jobs or rot_jobs or lay_jobs:
         tess_exe, tess_data = find_tesseract_bin(project_root)
-        n_tasks = len(ocr_jobs) + len(rot_jobs)
+        n_tasks = len(ocr_jobs) + len(rot_jobs) + len(lay_jobs)
         # Set OMP_THREAD_LIMIT=1 during multi-worker OCR to prevent N x 4 OpenMP thread thrashing
         omp_per_worker = 1 if n_tasks > 1 else 2
         tasks: list[tuple[str, tuple[Any, ...]]] = [
@@ -528,8 +548,13 @@ def prepare_pdf(
         ] + [
             ("rot", (png_s, str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker))
             for _, png_s in rot_jobs
+        ] + [
+            ("lay", (png_s, [s["box"] for s in staged[st_idx]["native_spans"]], staged[st_idx]["v_lines"],
+                     str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker))
+            for st_idx, png_s in lay_jobs
         ]
-        keys = [("page", st_idx) for st_idx, _ in ocr_jobs] + [("rot", st_idx) for st_idx, _ in rot_jobs]
+        keys = ([("page", st_idx) for st_idx, _ in ocr_jobs] + [("rot", st_idx) for st_idx, _ in rot_jobs]
+                + [("lay", st_idx) for st_idx, _ in lay_jobs])
         if n_tasks == 1:
             results = [_ocr_task(tasks[0])]
         else:
@@ -539,11 +564,16 @@ def prepare_pdf(
         for (kind, st_idx), res in zip(keys, results, strict=True):
             if kind == "page":
                 ocr_results[st_idx] = res
-            else:
+            elif kind == "rot":
                 labels, rot_warn = res
                 if rot_warn:
                     print(f"WARNING: vertical-label OCR skipped on page {staged[st_idx]['page']}: {rot_warn}")
                 rot_results[st_idx] = labels
+            else:
+                found, lay_warn = res
+                if lay_warn:
+                    print(f"WARNING: layerless-text OCR skipped on page {staged[st_idx]['page']}: {lay_warn}")
+                lay_results[st_idx] = found
         if n_tasks > 1:
             # Retry any timed-out page once sequentially without parallel CPU contention
             for st_idx, png_s in ocr_jobs:
@@ -585,6 +615,12 @@ def prepare_pdf(
         else:
             mode = "digital"
             spans = st["native_spans"]
+            if lay_results.get(st_idx):
+                extra = [sp for sp, _ in lay_results[st_idx]]
+                apply_page_styles(extra, [m for _, m in lay_results[st_idx]], regular_ratio)
+                for sp in extra:
+                    sp["likely_keep"] = is_likely_keep(sp["text"])
+                spans = spans + extra
         if rot_results.get(st_idx):
             labels = [lab for lab, _ in rot_results[st_idx]]
             apply_page_styles(labels, [m for _, m in rot_results[st_idx]], regular_ratio)
