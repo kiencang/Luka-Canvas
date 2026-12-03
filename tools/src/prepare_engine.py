@@ -8,6 +8,7 @@ import math
 import os
 import re
 from concurrent.futures import ProcessPoolExecutor
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -153,6 +154,65 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
                 },
             })
     return spans
+
+
+def _split_native_at_rules(
+    page: pymupdf.Page, spans: list[dict[str, Any]], v_lines: list[list[float]], gray: np.ndarray, scale: float,
+) -> list[dict[str, Any]]:
+    """Cut native lines that run across a visible vertical table rule ("size(mm) size(mm)" over two cells).
+
+    A cut needs the rule to pass through the gap between two characters and to be drawn in dark ink over the
+    whole line height: invisible or white separators that PDFs also carry never cut a line.
+    """
+    if int(getattr(page, "rotation", 0) or 0) % 360 or not v_lines:
+        return spans
+    out: list[dict[str, Any]] = []
+    page_chars: list[dict[str, Any]] | None = None  # read once, only if some line crosses a rule
+    for sp in spans:
+        x1, y1, x2, y2 = sp["box"]
+        lh = max(1, y2 - y1)
+        rules = [vx for vx, vy0, _, vy1 in v_lines
+                 if x1 + 4 < vx < x2 - 4 and vy0 <= y1 + 0.2 * lh and vy1 >= y2 - 0.2 * lh]
+        if sp["style"].get("rotate") or not rules:
+            out.append(sp)
+            continue
+        if page_chars is None:
+            raw = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+            page_chars = [c for blk in raw.get("blocks", []) for ln in blk.get("lines", [])
+                          for s_ in ln.get("spans", []) for c in s_.get("chars", [])]
+        chars = [c for c in page_chars
+                 if c["bbox"][2] * scale > x1 - 2 and c["bbox"][0] * scale < x2 + 2
+                 and c["bbox"][3] * scale > y1 + 0.3 * lh and c["bbox"][1] * scale < y2 - 0.3 * lh]
+        chars.sort(key=lambda c: c["bbox"][0])
+        cuts = set()
+        for i, (a, b) in enumerate(pairwise(chars)):
+            ax, bx = a["bbox"][2] * scale, b["bbox"][0] * scale
+            for vx in rules:
+                x = int(round(vx))
+                if ax - 1 <= vx <= bx + 1 and 0 < x < gray.shape[1] - 1:
+                    col = gray[y1:y2, x - 1:x + 2].min(axis=1)
+                    bg = float(np.percentile(gray[y1:y2, max(0, int(ax) - 2):int(bx) + 3], 90))
+                    if col.size and float((col < bg - 40).mean()) >= 0.9:
+                        cuts.add(i + 1)
+        if not cuts:
+            out.append(sp)
+            continue
+        bounds = [0, *sorted(cuts), len(chars)]
+        for lo, hi in pairwise(bounds):
+            part = chars[lo:hi]
+            txt = " ".join(_CTRL_CHARS.sub(" ", "".join(c["c"] for c in part)).split())
+            if not txt:
+                continue
+            ink = [c for c in part if c["c"].strip()]
+            out.append({
+                **sp,
+                "box": [int(round(min(c["bbox"][0] for c in ink) * scale)), y1,
+                        int(round(max(c["bbox"][2] for c in ink) * scale)), y2],
+                "text": txt,
+                "likely_keep": sp["style"].get("symbol", False) or is_likely_keep(txt),
+                "style": dict(sp["style"]),
+            })
+    return out
 
 
 def _invisible_text_share(page: pymupdf.Page) -> float:
@@ -504,6 +564,9 @@ def prepare_pdf(
             )
 
             native_spans = [] if force_ocr else _extract_native_spans(page, eff_scale)
+            if native_spans:
+                gray = np.frombuffer(pix.samples, dtype=np.uint8).reshape(h_px, w_px, pix.n)[..., :3].mean(axis=2)
+                native_spans = _split_native_at_rules(page, native_spans, v_lines, gray, eff_scale)
             native_word_count = sum(len(s["text"].split()) for s in native_spans)
             need_ocr = force_ocr or (native_word_count < 30)
             # Scans (OCRed here, or carrying an invisible OCR layer) get extra passes for vertical labels.
