@@ -2,7 +2,7 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-03
 ### Fixed
 - **Dòng chữ gốc chạy qua đường kẻ bảng được tách theo ô:** một số PDF ghi chữ của hai ô liền nhau thành một dòng (`size(mm) size(mm)` ở AirTAC p3), nên bản dịch bị vẽ đè qua đường kẻ. Prepare nay tách dòng tại đường kẻ dọc khi đường kẻ đi qua khe giữa hai ký tự và có mực đậm suốt chiều cao dòng. Đường phân cách trắng hoặc vô hình mà PDF cũng chứa không bao giờ làm tách dòng. Bộ `core`: AirTAC p3 vùng bắt buộc bị mất chữ 1 → 0 (sửa lỗi mở cuối của AirTAC), Misumi p2 tách 3 tiêu đề khỏi nhãn đóng khung `Table 1`/`Table 2`; 0 dòng bị tách trên 18 trang `native` và 22 trang JHF.
 - **Trang scan có thêm một lượt OCR thứ hai cho phần chữ lượt đầu bỏ sót:** lượt OCR trang hay bỏ qua chữ nằm sát đường kích thước hoặc chú thích đè lên biểu đồ. Sau lượt đầu (và lượt chữ dọc), mọi vùng chữ đã đọc được che trắng, phần còn lại được OCR một lần nữa với cùng bộ lọc như bước đọc chữ ngoài lớp chữ (dòng có từ thật, độ tin cậy ≥80, đọc lại ở 2x quanh nhãn). Vùng chữ rác nằm dưới chữ mới đọc được bị bỏ; vùng chữ đã đọc đúng thì giữ. Bộ `core`: vùng bắt buộc bị mất chữ 12 → 10 (AirTAC p9 `C+Stroke`, JIS p13 `Aluminum alloy`), vùng chưa được dịch phủ 15 → 14 (`C+Stroke` nhận quy tắc lặp có sẵn). Không vùng thừa nào trên 14 trang JIS và 5 trang danh mục phụ tùng scan; NASA p56/p59 đọc thêm chú thích biểu đồ (`DIESTER OIL (SYNTHETIC)`, `AIR-OIL MIST`). Chi phí khoảng 1 giây mỗi trang scan.
@@ -25,6 +25,11 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
   - Khi dịch nhãn dọc lấy từ OCR, khung được nới theo bề ngang dòng (tối đa 30% bề dày) như khung của chữ gốc trong PDF, vì khung OCR chỉ ôm sát chữ in hoa. Trên nền scan lấm tấm, chỉ mực đậm mới chặn việc nới. Nhờ vậy chữ tiếng Việt có dấu không bị co nhỏ: trên NASA p54, cỡ chữ nhãn trục tăng từ 28–35px lên 43–55px, bằng chữ gốc.
   - Bộ `core`: vùng bắt buộc mà prepare không đọc được chữ 37 → 30, không kiểm tra nào hồi quy. Prepare JIS 72 → 81 giây; tài liệu không có chữ dọc gần như không chậm thêm, trang biểu đồ có nhãn dọc thêm khoảng 4–7 giây.
   - Ví dụ: NASA p54 đọc được đủ các nhãn trục và vùng chú thích dọc (`BEARING SPEED FACTOR…`, `REGION OF POSSIBLE SURFACE DISTRESS WITH BULK SLIDING`), chỉ còn sót 3 nhãn chéo khoảng 40°; JIS p11 đọc thêm nhãn trục `Allowable lateral load…` và `Load mass(kg)`.
+
+### Changed
+- **Bước OCR chữ ngoài lớp chữ nhanh hơn:** bỏ lượt Tesseract thử lại chữ đảo màu (chữ sáng trên nền tối nằm ở banner chữ gốc, đã được che), ảnh tạm lưu với mức nén thấp; mỗi lần gọi Tesseract nhanh hơn khoảng 17%, kết quả giống hệt.
+- **Bộ đo benchmark (dành cho phát triển):** chế độ `run` (chỉ render) không chấm các kiểm tra theo chỉ số prepare nữa, vì nó đọc vùng chữ đóng băng; các kiểm tra đó do `--prepare` và `--e2e` chấm. Kiểm tra trong `dev/bench_expectations.json` nhận thêm trường `modes` để chỉ chấm ở một số chế độ.
+- Bộ `core` từ v0.4.0 đến v0.5.0: vùng bắt buộc mà prepare không đọc được chữ 37 → 9, vùng bắt buộc chưa được bản dịch phủ 17 → 14 (`--e2e`), không kiểm tra nào hồi quy; 5 lỗi mở đã sửa.
 
 ## [0.4.0] - 2026-12-03
 ### Changed
