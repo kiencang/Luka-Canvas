@@ -156,6 +156,8 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_9fa4985` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | 17 | 15/15 | 5 còn hỏng |
 | `core-r3_9fa4985_prep` | — | — | — | — | — | **12** | — | 9/9 | 7 còn hỏng |
 | `core-r3_9fa4985_e2e` | 8 | 0 | 5 | 114 | 31 | **12** | 17 | 18/18 | 12 còn hỏng |
+| `core-r3_b797d55` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | **15** | 15/15 | 5 còn hỏng |
+| `core-r3_b797d55_e2e` | 8 | 0 | 5 | 114 | 31 | 12 | **15** | 18/18 | 12 còn hỏng |
 
 ¹ Chế độ `run` đọc vùng chữ đóng băng nên `required_unspanned` ở đó là của dữ liệu vào, không phải của engine. Từ 0932a8d, `run` không chấm các kiểm tra `max_metric` theo chỉ số prepare nữa (chúng do `--prepare`/`--e2e` chấm), nên số kiểm tra của chế độ render giảm từ 16 xuống 15. `core-r3_1ac4f9d → core-r3_0932a8d`: 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy.
 
@@ -167,6 +169,8 @@ Chữ CAD nét vector và chữ trong hình trên trang chữ gốc (`0932a8d �
 - Ngoài bộ đo: 18 trang `native` chỉ thêm logo (`FESTO`, `BUCHER`, `hydraulics`), nhãn biểu đồ thật (`at 140 bar`, `[bar]`) và 1 vùng rác (`nin: ton`).
 
 Đọc lại quanh nhãn CAD ở 2x (`18a54da → 9fa4985`): `required_unspanned` 14 → 12 (JHF p42 2 → 1, JHF p9 1 → 0; còn `Ba*` bị OCR thành `Box`). JHF p9 vào danh sách kiểm tra cứng, JHF p42 siết còn tối đa 1. 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy. Prepare JHF 2 trang 7,1 → 7,8–9,4 giây; 21 trang JHF chậm thêm khoảng 2 giây. Trên 21 trang JHF chỉ thêm mảnh thật (`HOLE DIA.`, `(4) THREADED`, `Bx + (3 X STROKE)`); 12 trang `native` không thêm vùng rác mới (`UCHER` thành `BUCHER`).
+
+Quy tắc lặp chịu 1 ký tự OCR nhầm (`9fa4985 → b797d55`, render và `_e2e`): `required_uncovered` 17 → 15. JIS p7 `AB+8troke` nhận quy tắc `AB+Stroke`; JIS p12 `AtStroke` nhận `A+ Stroke` (dịch `A+ Hành trình`). 2 trang đổi ảnh, cả hai đúng; JIS p12 vào danh sách kiểm tra cứng. Bộ `native` (so với `native_d53fbf4`) không đổi điểm ảnh nào, bộ `jis` 10/10.
 
 Nhãn chữ dọc trên trang scan (ứng viên so với `core-r3_d53fbf4`, cả `_prep` lẫn `_e2e`):
 - `required_unspanned` 37 → 30: NASA p54 8 → 3 (còn 3 nhãn chéo ~40°), JIS p11 2 → 0. 0 kiểm tra hồi quy.
