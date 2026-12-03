@@ -163,7 +163,7 @@ class TestLayerlessOcr(unittest.TestCase):
             page.insert_image(page.rect, stream=buf.getvalue())
             doc.save(pdf)
             doc.close()
-            # The page and vertical-label passes run in worker processes; the single second-pass task runs here.
+            # A single page runs every pass in this process, so the patched second pass is the one called.
             with mock.patch.object(prepare_engine, "ocr_layerless_text", side_effect=fake):
                 prepare_pdf(pdf, Path(tmp) / "work", project_root=REPO_ROOT)
             data = json.loads((Path(tmp) / "work" / "pages" / "page_0001_spans.json").read_text(encoding="utf-8"))
@@ -172,6 +172,34 @@ class TestLayerlessOcr(unittest.TestCase):
         first_pass = [s["box"] for s in data["spans"] if s["text"] != "C+Stroke"]
         self.assertTrue(first_pass and all(b in seen[0] for b in first_pass), "every span read so far is painted out")
         self.assertIn("C+Stroke", [s["text"] for s in data["spans"]])
+
+    def test_several_scanned_pages_are_read_in_worker_processes(self) -> None:
+        # Pages are OCRed while later pages still render, and each page's second pass follows its own first
+        # passes; every page must still get its own words.
+        font = ImageFont.truetype(str(FONT), 40)
+        words = ["Cylinder", "Bracket", "Washer"]
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "scan.pdf"
+            doc = pymupdf.open()
+            for word in words:
+                im = Image.new("RGB", (1240, 1754), "white")
+                dr = ImageDraw.Draw(im)
+                for i in range(6):
+                    dr.text((80, 120 + 60 * i), f"The {word} page carries this printed paragraph line.", font=font,
+                            fill="black")
+                buf = io.BytesIO()
+                im.save(buf, format="PNG")
+                doc.new_page(width=595, height=842).insert_image(pymupdf.Rect(0, 0, 595, 842), stream=buf.getvalue())
+            doc.save(pdf)
+            doc.close()
+            prepare_pdf(pdf, Path(tmp) / "work", project_root=REPO_ROOT)
+            for pno, word in enumerate(words, start=1):
+                data = json.loads((Path(tmp) / "work" / "pages" / f"page_{pno:04d}_spans.json").read_text(
+                    encoding="utf-8"))
+                text = " ".join(s["text"] for s in data["spans"])
+                self.assertEqual(data["mode"], "ocr")
+                self.assertIn(word, text)
+                self.assertFalse([w for w in words if w != word and w in text])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,12 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+### Changed
+- **Prepare nhanh hơn khi có nhiều trang cần OCR:**
+  - **Trước:** prepare dựng xong mọi trang rồi mới bắt đầu OCR, đo kiểu chữ trên một lõi, và chờ cả tài liệu xong lượt đầu mới khởi động lượt OCR thứ hai.
+  - **Nay:** việc OCR của mỗi trang được gửi ngay khi trang đó dựng xong. Trang nào có kết quả thì đo kiểu chữ trong lúc các tiến trình con OCR trang khác. Lượt thứ hai của một trang bắt đầu ngay khi lượt đầu của chính trang đó xong.
+  - **Kết quả:** đầu ra giống hệt từng byte trên 14 trang JIS. Bộ `core`: JIS 104 → 90 giây, AirTAC 13,5 → 10,6, NASA 14,7 → 12,7. Không chỉ số nào thay đổi.
+
 ### Fixed
 - **Ký hiệu đường kính trên trang scan không còn bị đọc thành `®`/`©`:** bộ OCR tiếng Anh không có ký tự `Ø`, nên `Thru.hole:Ø5.2` bị đọc thành `Thru.hole:®5.2` và `Ø32~Ø100` thành `®32~d100`; ký hiệu sai lọt sang bản dịch. Prepare nay đổi `®`/`©` đứng trước số hoặc mã kích thước (`ØCD`, `8-ØJ`) thành `Ø`, và sửa đầu trên của khoảng đường kính khi `Ø` bị đọc thành `0`/`d`/`%`/`»`, hoặc thành `9` nếu số đọc ra vô lý (`Ø32~9100` → `Ø32~Ø100`). Ký hiệu bản quyền (`© Festo`, `©2020`) và nhãn hiệu (`FESTO®`) giữ nguyên. Bộ `core`: 67 vùng chữ JIS và 3 vùng AirTAC p9 được sửa.
 - **Số khoanh tròn dính đầu nhãn được tách riêng và giữ nguyên ảnh gốc:** OCR đọc `①Model`, `④Magnet` thành `®Model`, `@®Magnet`, nên người dịch phải nhìn ảnh để đoán số, còn bộ vẽ xóa số gốc rồi vẽ lại. Prepare nay cắt riêng phần số tại khe trắng ngay sau vòng tròn. Chỉ cắt khi glyph đầu rộng xấp xỉ bằng chiều cao, tức đúng là một vòng tròn, và luôn chỉ cắt một vòng, kể cả khi OCR trả về hai ký hiệu. Phần số thành vùng chữ mã (`keep_ink`) mà bộ vẽ luôn giữ; nhãn chỉ còn chữ để dịch. Bộ `core`: JIS cắt 25/26 nhãn số khoanh tròn (nhãn còn lại có khung OCR chỉ bắt được nửa vòng, giữ như cũ). Nhãn `③Stroke` ở JIS p2, trước đây chưa dịch được, nay nhận quy tắc lặp. Vùng chữ chạy qua đường kẻ bảng giảm từ 198 xuống 195.

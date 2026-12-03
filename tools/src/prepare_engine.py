@@ -7,7 +7,9 @@ import json
 import math
 import os
 import re
-from concurrent.futures import ProcessPoolExecutor
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -478,6 +480,87 @@ def _ocr_task(task: tuple[str, tuple[Any, ...]]) -> Any:
     return _rotated_worker(args) if kind == "rot" else _layerless_worker(args)
 
 
+class _OcrRunner:
+    """OCR passes of a prepare: worker processes for several pages (submitted while later pages still render), or
+    run in place for a single page. Results come back as tasks finish; tasks may be submitted while collecting."""
+
+    def __init__(self, project_root: Path | None, timeout_seconds: int) -> None:
+        self.project_root = project_root
+        self.timeout = timeout_seconds
+        self.pooled = False
+        self._bin: tuple[str, str] | None = None
+        self._pool: ProcessPoolExecutor | None = None
+        self._pending: dict[Future[Any], tuple[str, int]] = {}
+        self._queue: deque[tuple[str, int, tuple[str, tuple[Any, ...]]]] = deque()
+
+    def tess(self) -> tuple[str, str]:
+        if self._bin is None:
+            exe, td = find_tesseract_bin(self.project_root)
+            self._bin = (str(exe), str(td))
+        return self._bin
+
+    def submit(self, kind: str, st_idx: int, png: str, *, boxes: list[list[int]] | None = None,
+               v_lines: list[list[float]] | None = None) -> None:
+        """kind: "page" (page OCR), "rot" (vertical labels), "lay" / "res" (text outside `boxes`)."""
+        exe, td = self.tess()
+        # One OpenMP thread per worker process: N workers x 4 threads would thrash
+        omp = 1 if self.pooled else 2
+        if kind == "page":
+            task: tuple[str, tuple[Any, ...]] = ("page", (png, exe, td, 11, self.timeout, omp))
+        elif kind == "rot":
+            task = ("rot", (png, exe, td, self.timeout, omp))
+        else:
+            task = ("lay", (png, boxes, v_lines, exe, td, self.timeout, omp))
+        if not self.pooled:
+            self._queue.append((kind, st_idx, task))
+            return
+        if self._pool is None:
+            self._pool = ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 2))
+        self._pending[self._pool.submit(_ocr_task, task)] = (kind, st_idx)
+
+    def busy(self) -> bool:
+        return bool(self._pending or self._queue)
+
+    def results(self) -> Iterator[tuple[str, int, Any]]:
+        while self._pending or self._queue:
+            if self._queue:
+                kind, st_idx, task = self._queue.popleft()
+                yield kind, st_idx, _ocr_task(task)
+                continue
+            done, _ = wait(list(self._pending), return_when=FIRST_COMPLETED)
+            for fut in sorted(done, key=lambda f: self._pending[f][1]):
+                kind, st_idx = self._pending.pop(fut)
+                yield kind, st_idx, fut.result()
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(cancel_futures=True)
+            self._pool = None
+
+
+def _first_pass_spans(
+    st: dict[str, Any],
+    ocr_spans: list[dict[str, Any]],
+    rot_labels: list[tuple[dict[str, Any], dict[str, Any]]],
+    force_ocr: bool,
+) -> list[dict[str, Any]]:
+    """The spans a scanned page holds after its first passes, as the final assembly builds them (boxes only: no
+    style is applied, it needs the document-wide weight baseline)."""
+    if st["need_ocr"]:
+        spans = [{**s, "source": "ocr"} for s in ocr_spans]
+        if st["native_spans"] and not force_ocr:
+            for ns in st["native_spans"]:
+                if not any(_box_iou(ns["box"], os_["box"]) > 0.45 for os_ in spans):
+                    spans.append(ns)
+    else:
+        spans = list(st["native_spans"])
+    if rot_labels:
+        labels = [{**{k: v for k, v in lab.items() if k != "rotate"}, "style": {"rotate": lab["rotate"]}}
+                  for lab, _ in rot_labels]
+        spans = merge_rotated_labels(spans, labels)
+    return spans
+
+
 def prepare_pdf(
     pdf_path: Path | str,
     work_dir: Path | str,
@@ -526,13 +609,14 @@ def prepare_pdf(
 
     scale = dpi / 72.0
     staged: list[dict[str, Any]] = []
-    ocr_jobs: list[tuple[int, str]] = []
-    rot_jobs: list[tuple[int, str]] = []
-    lay_jobs: list[tuple[int, str]] = []
+    rot_pages: set[int] = set()
+    ocr = _OcrRunner(project_root, ocr_timeout_seconds)
 
     with pymupdf.open(abs_pdf) as doc:
         total_pages = len(doc)
         selected = parse_page_spec(pages_spec, total_pages)
+        # Several pages: OCR runs in worker processes while the next pages are still being rendered.
+        ocr.pooled = len(selected) > 1
 
         for pno in selected:
             page = doc[pno - 1]
@@ -590,74 +674,79 @@ def prepare_pdf(
                 "native_word_count": native_word_count,
                 "need_ocr": need_ocr,
             })
+            st_idx = len(staged) - 1
             if need_ocr:
-                ocr_jobs.append((len(staged) - 1, str(png_path)))
+                ocr.submit("page", st_idx, str(png_path))
             if scan_page:
-                rot_jobs.append((len(staged) - 1, str(png_path)))
+                rot_pages.add(st_idx)
+                ocr.submit("rot", st_idx, str(png_path))
             elif native_spans:
                 # Digital page: look for outlined CAD lettering and text in pictures outside the text layer.
-                lay_jobs.append((len(staged) - 1, str(png_path)))
+                ocr.submit("lay", st_idx, str(png_path), boxes=[s["box"] for s in native_spans], v_lines=v_lines)
 
     ocr_results: dict[int, tuple[list[dict[str, Any]], str | None]] = {}
     rot_results: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
     lay_results: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-    if ocr_jobs or rot_jobs or lay_jobs:
-        tess_exe, tess_data = find_tesseract_bin(project_root)
-        n_tasks = len(ocr_jobs) + len(rot_jobs) + len(lay_jobs)
-        # Set OMP_THREAD_LIMIT=1 during multi-worker OCR to prevent N x 4 OpenMP thread thrashing
-        omp_per_worker = 1 if n_tasks > 1 else 2
-        tasks: list[tuple[str, tuple[Any, ...]]] = [
-            ("page", (png_s, str(tess_exe), str(tess_data), 11, ocr_timeout_seconds, omp_per_worker))
-            for _, png_s in ocr_jobs
-        ] + [
-            ("rot", (png_s, str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker))
-            for _, png_s in rot_jobs
-        ] + [
-            ("lay", (png_s, [s["box"] for s in staged[st_idx]["native_spans"]], staged[st_idx]["v_lines"],
-                     str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker))
-            for st_idx, png_s in lay_jobs
-        ]
-        keys = ([("page", st_idx) for st_idx, _ in ocr_jobs] + [("rot", st_idx) for st_idx, _ in rot_jobs]
-                + [("lay", st_idx) for st_idx, _ in lay_jobs])
-        if n_tasks == 1:
-            results = [_ocr_task(tasks[0])]
-        else:
-            max_workers = min(4, n_tasks, os.cpu_count() or 2)
-            with ProcessPoolExecutor(max_workers=max_workers) as pool:
-                results = list(pool.map(_ocr_task, tasks))
-        for (kind, st_idx), res in zip(keys, results, strict=True):
-            if kind == "page":
-                ocr_results[st_idx] = res
-            elif kind == "rot":
-                labels, rot_warn = res
-                if rot_warn:
-                    print(f"WARNING: vertical-label OCR skipped on page {staged[st_idx]['page']}: {rot_warn}")
-                rot_results[st_idx] = labels
-            else:
-                found, lay_warn = res
-                if lay_warn:
-                    print(f"WARNING: layerless-text OCR skipped on page {staged[st_idx]['page']}: {lay_warn}")
-                lay_results[st_idx] = found
-        if n_tasks > 1:
-            # Retry any timed-out page once sequentially without parallel CPU contention
-            for st_idx, png_s in ocr_jobs:
-                words_r, warn_r = ocr_results[st_idx]
-                if warn_r and "TimeoutExpired" in warn_r:
-                    retry_timeout = max(ocr_timeout_seconds, 60)
-                    ocr_results[st_idx] = _ocr_worker((png_s, str(tess_exe), str(tess_data), 11, retry_timeout, 2))
-
-    # Measure OCR typography on every OCR page first, then decide boldness against one regular-weight
-    # baseline pooled over all prepared pages (single pages may be dominated by bold table headers).
+    res_results: dict[int, tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]] = {}
     ocr_spans_by_idx: dict[int, list[dict[str, Any]]] = {}
     ocr_meas_by_idx: dict[int, list[dict[str, Any]]] = {}
-    for st_idx, st in enumerate(staged):
-        if not st["need_ocr"]:
-            continue
-        ocr_spans_by_idx[st_idx] = group_words_into_spans(ocr_results[st_idx][0], v_lines=st["v_lines"])
-        with Image.open(st["png_path"]) as im_p:
-            img_rgb = np.array(im_p.convert("RGB"))
-        ocr_meas_by_idx[st_idx] = measure_page_spans(img_rgb, ocr_spans_by_idx[st_idx])
-    regular_ratio = regular_stroke_ratio(list(ocr_meas_by_idx.values()))
+    res_jobs = sorted({st_idx for st_idx, st in enumerate(staged) if st["need_ocr"]} | rot_pages)
+
+    def _first_pass_done(st_idx: int) -> None:
+        # Scans get a second pass over what the first passes left: the page pass misses text it found crowded (a
+        # label on a dimension line, a legend over a chart). Painting out every span read so far and OCRing the rest
+        # once more picks those up (~1 s per page). It starts as soon as this page's first passes are in.
+        st = staged[st_idx]
+        if st_idx not in res_jobs or (st["need_ocr"] and st_idx not in ocr_spans_by_idx) or (
+            st_idx in rot_pages and st_idx not in rot_results
+        ):
+            return
+        spans = _first_pass_spans(st, ocr_spans_by_idx.get(st_idx, []), rot_results.get(st_idx, []), force_ocr)
+        ocr.submit("res", st_idx, str(st["png_path"]), boxes=[sp["box"] for sp in spans], v_lines=st["v_lines"])
+
+    def _handle(kind: str, st_idx: int, res: Any) -> None:
+        st = staged[st_idx]
+        if kind == "page":
+            ocr_results[st_idx] = res
+            ocr_spans_by_idx[st_idx] = group_words_into_spans(res[0], v_lines=st["v_lines"])
+            with Image.open(st["png_path"]) as im_p:
+                img_rgb = np.array(im_p.convert("RGB"))
+            # Measured while the workers OCR other pages; boldness is decided later against one regular-weight
+            # baseline pooled over all pages (single pages may be dominated by bold table headers).
+            ocr_meas_by_idx[st_idx] = measure_page_spans(img_rgb, ocr_spans_by_idx[st_idx])
+        elif kind == "rot":
+            labels, rot_warn = res
+            if rot_warn:
+                print(f"WARNING: vertical-label OCR skipped on page {st['page']}: {rot_warn}")
+            rot_results[st_idx] = labels
+        elif kind == "lay":
+            found, lay_warn = res
+            if lay_warn:
+                print(f"WARNING: layerless-text OCR skipped on page {st['page']}: {lay_warn}")
+            lay_results[st_idx] = found
+            return
+        else:
+            res_results[st_idx] = res
+            return
+        _first_pass_done(st_idx)
+
+    retry: list[int] = []
+    try:
+        for kind, st_idx, res in ocr.results():
+            if kind == "page" and ocr.pooled and res[1] and "TimeoutExpired" in res[1]:
+                retry.append(st_idx)  # retried once the workers are idle
+            else:
+                _handle(kind, st_idx, res)
+            if retry and not ocr.busy():
+                # Retry any timed-out page once sequentially without parallel CPU contention
+                for r_idx in retry:
+                    _handle("page", r_idx, _ocr_worker((str(staged[r_idx]["png_path"]), *ocr.tess(), 11,
+                                                        max(ocr_timeout_seconds, 60), 2)))
+                retry = []
+    finally:
+        ocr.close()
+
+    regular_ratio = regular_stroke_ratio([ocr_meas_by_idx[i] for i in sorted(ocr_meas_by_idx)])
 
     built: list[tuple[list[dict[str, Any]], str, str | None]] = []
     for st_idx, st in enumerate(staged):
@@ -695,29 +784,17 @@ def prepare_pdf(
 
         built.append((spans, mode, ocr_warning))
 
-    # Scans: the page pass misses text it found crowded (a label on a dimension line, a legend over a chart).
-    # Painting out every span read so far and OCRing the rest once more picks those up (~1 s per page).
-    res_jobs = [st_idx for st_idx, st in enumerate(staged) if st_idx in ocr_results or st_idx in rot_results]
-    if res_jobs:
-        tess_exe, tess_data = find_tesseract_bin(project_root)
-        omp_per_worker = 1 if len(res_jobs) > 1 else 2
-        res_tasks = [("lay", (str(staged[i]["png_path"]), [sp["box"] for sp in built[i][0]], staged[i]["v_lines"],
-                              str(tess_exe), str(tess_data), ocr_timeout_seconds, omp_per_worker)) for i in res_jobs]
-        if len(res_tasks) == 1:
-            res_out = [_ocr_task(res_tasks[0])]
-        else:
-            with ProcessPoolExecutor(max_workers=min(4, len(res_tasks), os.cpu_count() or 2)) as pool:
-                res_out = list(pool.map(_ocr_task, res_tasks))
-        for st_idx, (found, res_warn) in zip(res_jobs, res_out, strict=True):
-            if res_warn:
-                print(f"WARNING: second OCR pass skipped on page {staged[st_idx]['page']}: {res_warn}")
-            if found:
-                extra = [sp for sp, _ in found]
-                apply_page_styles(extra, [m for _, m in found], regular_ratio)
-                for sp in extra:
-                    sp["likely_keep"] = is_likely_keep(sp["text"])
-                spans, mode, ocr_warning = built[st_idx]
-                built[st_idx] = (merge_rotated_labels(spans, extra), mode, ocr_warning)
+    for st_idx in res_jobs:
+        found, res_warn = res_results[st_idx]
+        if res_warn:
+            print(f"WARNING: second OCR pass skipped on page {staged[st_idx]['page']}: {res_warn}")
+        if found:
+            extra = [sp for sp, _ in found]
+            apply_page_styles(extra, [m for _, m in found], regular_ratio)
+            for sp in extra:
+                sp["likely_keep"] = is_likely_keep(sp["text"])
+            spans, mode, ocr_warning = built[st_idx]
+            built[st_idx] = (merge_rotated_labels(spans, extra), mode, ocr_warning)
 
     manifest_pages: list[dict[str, Any]] = []
     for st_idx, st in enumerate(staged):
