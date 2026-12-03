@@ -75,6 +75,8 @@ Mỗi trang được đo 4 tầng. "Hướng": ↓ thấp hơn là tốt, ↑ ca
 | prepare | `required` | số vùng trong đáp án | – | |
 | prepare | `required_unspanned` | vùng đáp án mà các vùng chữ nằm trong nó **không đọc ra được** ≥70% số từ (chấp nhận lỗi OCR nhẹ, từ dính liền): prepare bỏ sót, gộp ô, hoặc ra chữ rác | ↓ | 0 |
 | render | `required_uncovered` | vùng đáp án bị các khung đã dịch phủ **dưới 50%**: chữ tiếng Anh còn nguyên trên ảnh | ↓ | 0 |
+| e2e | `remap_lost` | (chỉ `--e2e`) mục đóng băng không còn vùng chữ mới nào để gắn vào: bị bỏ, chữ Anh ở đó còn nguyên | ↓ | 0 |
+| e2e | `remap_changed` | (chỉ `--e2e`) mục mà vùng chữ mới đọc ra khác chữ cũ (tỉ lệ < 0.8): prepare đã tách, gộp hoặc đọc lại chữ đó | ↓ | 0 |
 | công sức | `manual_boxes` | mục dùng `box` không có `span_ids` (người dịch phải tự vẽ khung) | ↓ | 0 |
 | công sức | `repeat_items` | mục sinh từ quy tắc `repeat` | – | |
 
@@ -85,6 +87,8 @@ Giới hạn đã biết của các chỉ số:
 - Chưa đo được mực chữ Anh còn sót bên trong khung đã xóa (khó tách khỏi chữ Việt vẽ đè); phần này vẫn dựa vào ảnh ghép.
 - `untranslated_spans` chỉ đếm vùng chữ **mà công cụ tìm thấy**; chữ bị bỏ sót hoàn toàn chỉ lộ ra ở `required_unspanned` và `required_uncovered`.
 - Bản dịch đóng băng nên `required_uncovered` chỉ đổi khi công cụ áp bản dịch khác đi (vd `repeat` khớp được nhiều vùng hơn, hoặc prepare tìm thêm vùng chữ khớp một quy tắc `repeat`), hoặc khi công cụ làm rơi mục.
+- `--e2e`: vùng chữ mà prepare mới tìm thêm thì không có bản dịch đóng băng, nên `untranslated_spans` tăng dù prepare tốt lên. Phần tốt lên đó xem ở `required_unspanned`. Một vùng chữ mới bị gộp qua hai mục chỉ được gắn vào mục có phần chồng lớn hơn (nếu đạt 50% diện tích), mục kia có thể thành `remap_lost`. Đó là tác động thật của việc gộp.
+- **Thời gian** (`metrics.json` → `timing`, giây đồng hồ cho `prepare_s`, `render_s`, `build_pdf_s` theo từng tài liệu) có nhiễu. `compare` chỉ báo `SLOWER` khi chậm hơn 1,5 lần **và** hơn 5 giây, và chỉ khi hai lần chạy cùng một máy (`meta.json` → `machine`); `SLOWER` làm mã thoát khác 0. Kết quả cũ hơn mốc `core-r2_5f1400e` không có thời gian.
 - `outside_changed_px` = 8 ở t08 trang 1 của bộ `multi` cũ (có từ trước 690842b): dấu thanh của dòng đầu mục `d` nhô lên trên khung khoảng 5px.
 
 ## 4. Kiểm tra đạt/không đạt (`dev\bench_expectations.json`)
@@ -112,7 +116,11 @@ Cách lập (đã làm cho 23 trang, 1235 vùng; làm lại như vậy khi thêm
 5. **Xem bằng mắt toàn bộ** `scratch\compare_...\regions\*.png` (trên = trước, dưới = sau) và điền nhận xét cho từng trang ở cuối `report.md`.
 6. **Chỉ chấp nhận khi:** chỉ số mục tiêu tốt lên vượt ngưỡng, không chỉ số nào `WORSE` (hoặc có lý do ghi trong nhận xét), không kiểm tra nào REGRESSED, `outside_changed_px` không tăng, và mọi vùng ảnh thay đổi đã xem là tốt hơn hoặc trung tính. Mã thoát của `compare` khác 0 khi có `WORSE` hoặc REGRESSED.
 7. **Sau khi commit:** chạy `python dev\bench.py run --suite <bộ>` để tạo kết quả chính thức cho commit mới, sao sang `dev\benchmarks\<bộ>_<commit>.json` (gồm `meta` + metrics), thêm một dòng vào bảng mục 7 kèm tóm tắt `compare`.
-8. Sửa prepare (`ocr_parser`, `prepare_engine`, `layout_barriers`...): thêm `run --prepare` cho cả hai phiên bản (prepare lại từ PDF gốc, chỉ đo tầng prepare, không cần bản dịch) rồi `compare` hai kết quả `_prep`.
+8. Sửa prepare (`ocr_parser`, `prepare_engine`, `layout_barriers`...): thêm cho cả hai phiên bản
+   - `run --prepare`: prepare lại từ PDF gốc, chỉ đo tầng prepare. So hai kết quả `_prep`.
+   - `run --e2e`: prepare lại, **ánh xạ bản dịch đóng băng sang vùng chữ mới** rồi dựng ảnh, để thấy tác động tới trang cuối. So hai kết quả `_e2e`, và xem ảnh ghép như bước 5.
+
+   Phép ánh xạ: vùng chữ mới trùng hệt vùng cũ (khung + chữ) giữ đúng mục cũ, hoặc vẫn để trống nếu người dịch đã bỏ qua nó. Vùng chữ khác đi thì gắn vào mục có các vùng cũ chứa ≥50% diện tích của nó, giữ thứ tự đọc cũ. Prepare không đổi thì bản dịch ánh xạ ra y hệt (đã kiểm trên cả 23 trang). `remap_lost` và `remap_changed` cho biết bao nhiêu mục bị ảnh hưởng.
 
 ## 6. Đổi dữ liệu vào (đổi mốc)
 
@@ -139,6 +147,21 @@ Từ đây so mọi thay đổi với `core-r2_<HEAD>`. Engine của 5b93e28 gi�
 - 41 vùng prepare không đọc được: JHF p42 18 (nhãn CAD vector), NASA p54 9 (OCR cũ rác, nhãn xoay/chéo), Misumi 6 (icon raster, ô gộp), JIS 5 (nhãn trục xoay, ký hiệu dính chữ, OCR sai), AirTAC 2 (ô gộp, nhãn sót), JHF p9 1 (nhãn `("-H" OPTION SHOWN)` dạng vector).
 - 55 vùng còn tiếng Anh trên ảnh: JIS 48 (`Thru.hole`, `Stroke<100`, `Without magnet` dính trong vùng chữ lớn hơn nên quy tắc `repeat` không khớp), NASA p54 3 nhãn chéo, Misumi 3 icon, AirTAC p9 1.
 - 12 lỗi mở ghi bằng `xfail` trong `bench_expectations.json`; sửa được lỗi nào thì `compare` báo XPASS.
+
+**Trọn đường đi (`--e2e`) và thời gian.** Engine của 5f1400e giống hệt 5b93e28: `core-r2_5b93e28 → core-r2_5f1400e` không đổi điểm ảnh nào.
+
+| Kết quả | shrunk | OVERFLOW | TINY | outside_px | pdf_pipes | required_unspanned | required_uncovered | remap_lost | remap_changed | Kiểm tra | prepare_s | render_s | build_pdf_s |
+| :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | :-: | --: | --: | --: |
+| `core-r2_5f1400e` (render) | 8 | 0 | 5 | 114 | 2 | 41 | 55 | | | 12/12 | | 47.5 | 35.1 |
+| `core-r2_dd6b5f1_e2e` (v0.3.0) | 13 | 2 | 16 | 131 | 23 | 46 | 61 | 2 | 2 | 3/12 | 102.5 | 49.5 | 31.1 |
+| `core-r2_5f1400e_e2e` | 8 | 0 | 5 | 114 | 2 | 41 | 55 | 0 | 0 | 12/12 | 94.7 | 44.1 | 28.3 |
+
+- `core-r2_5f1400e_e2e` trùng hệt bản render đóng băng: phép ánh xạ không tự gây sai lệch.
+- `dd6b5f1_e2e → 5f1400e_e2e` cho thấy trọn tác động của bản sửa prepare ở 690842b trên trang cuối:
+  - JIS p7 có 2 mục mất (v0.3.0 gộp `Bore size\Item|` nên ô tiêu đề còn tiếng Anh); p1, p4, p8 có thêm vùng được dịch, nên `required_uncovered` 61 → 55.
+  - `|` lọt vào lớp chữ PDF 23 → 2.
+  - Đã xem ảnh ghép của 17 trang đổi ảnh. 2 `WORSE` là các lỗi đã biết từ trước: `jis/p11` `rule_crossing_spans` và `misumi/p2` `family_mix`.
+- Thời gian (máy phát triển, Windows 10): cả bộ khoảng 95–100 giây prepare, 45–50 giây render, 30–35 giây build-pdf.
 
 ### 7.1 Đổi mốc 2026-12-03: bộ chính `core`, bộ phụ `native`
 

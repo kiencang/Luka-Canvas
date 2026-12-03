@@ -2,7 +2,7 @@
 
 Two commands, run from the repo root (see dev/BENCHMARKS.md for the full procedure):
 
-    python dev/bench.py run --suite core [--rev HEAD] [--prepare] [--label NAME]   # core = main suite
+    python dev/bench.py run --suite core [--rev HEAD] [--prepare | --e2e] [--label NAME]   # core = main suite
     python dev/bench.py compare <result_dir_A> <result_dir_B>
 
 `run` re-renders every frozen work dir of a suite (spans + translations never change between runs) with the
@@ -16,7 +16,9 @@ measures four layers per page:
 * pdf      - searchable layer characters, NUL characters, stray '|'
 * effort   - items, manual `box` items, repeat-generated items
 
-plus the pass/fail checks of dev/bench_expectations.json. `meta.json` records commit, dirty state, a hash of the
+plus wall-clock timing per step and the pass/fail checks of dev/bench_expectations.json. `--e2e` re-prepares the
+source PDFs, remaps the frozen translations onto the new spans (see _remap_translations) and renders: a prepare change
+measured end to end. `meta.json` records commit, dirty state, a hash of the
 engine source and a hash of every input dir, so `compare` can refuse to compare runs on different inputs.
 """
 
@@ -27,6 +29,7 @@ import datetime as _dt
 import difflib
 import fnmatch
 import hashlib
+import platform
 import json
 import re
 import shutil
@@ -34,6 +37,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -101,7 +105,13 @@ METRICS: dict[str, tuple[str | None, float]] = {
     "required": (None, 0),
     "required_unspanned": ("down", 0),
     "required_uncovered": ("down", 0),
+    "remap_lost": ("down", 0),
+    "remap_changed": ("down", 0),
 }
+
+# wall-clock seconds per suite dir (metrics.json "timing"); noisy, so compare flags only big slowdowns
+TIMING = ("prepare_s", "render_s", "build_pdf_s")
+SLOW_RATIO, SLOW_MIN_S = 1.5, 5.0
 
 # metrics computed from spans only: valid in `run --prepare` too
 PREPARE_METRICS = {"spans", "rule_crossing_spans", "pipe_spans", "noise_spans", "ocr_conf", "required", "required_unspanned"}
@@ -134,13 +144,17 @@ def _input_files(wd: Path) -> list[Path]:
     return files
 
 
-def _run_cli(src: Path, *args: str, allow_fail: bool = False) -> str:
+def _run_cli(src: Path, *args: str, allow_fail: bool = False, timing: dict[str, float] | None = None,
+             key: str = "") -> str:
+    t0 = time.perf_counter()
     proc = subprocess.run(
         [sys.executable, str(src / "cli.py"), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
     )
     if proc.returncode != 0 and not allow_fail:
         raise RuntimeError(f"cli {' '.join(args[:2])} failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
+    if timing is not None:
+        timing[key] = round(time.perf_counter() - t0, 1)
     return proc.stdout
 
 
@@ -211,6 +225,81 @@ def _required_uncovered(wd: Path, page: int, regions: list[dict[str, Any]]) -> i
         if mask.mean() < 0.5:
             missed += 1
     return missed
+
+
+# ----------------------------------------------------------------------------------------------- e2e remap
+def _overlap(a: list[int], b: list[int]) -> int:
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _norm_text(texts: list[str]) -> str:
+    return "".join(re.findall(r"[a-z0-9]+", " ".join(texts).lower()))
+
+
+def _remap_translations(src_wd: Path, wd: Path) -> dict[int, dict[str, int]]:
+    """Move the frozen translations of `src_wd` onto the freshly prepared spans of `wd` (`run --e2e`).
+
+    A frozen item keeps its text and options. A new span identical to an old one (box + text) keeps the old owner (or
+    stays untranslated), so an unchanged prepare reproduces the frozen translations exactly. Any other new span joins
+    the item whose old spans (padded 3 px for OCR jitter) hold >= 50% of its area, the larger overlap winning; span
+    order follows the item's old reading order. Per page: `remap_lost` = items left with no span (dropped: the English stays on the image, as it would
+    for a translator who never saw the span), `remap_changed` = items whose new spans read differently
+    (text ratio < 0.8: the prepare change split, merged or re-read that text).
+    """
+    stats: dict[int, dict[str, int]] = {}
+    (wd / "translations").mkdir(exist_ok=True)
+    for tf in sorted((src_wd / "translations").glob("page_*.json")):
+        page = int(tf.stem.split("_")[1])
+        tr = json.loads(tf.read_text(encoding="utf-8"))
+        old = {s["id"]: s for s in json.loads(
+            (src_wd / "pages" / f"page_{page:04d}_spans.json").read_text(encoding="utf-8"))["spans"]}
+        new = json.loads((wd / "pages" / f"page_{page:04d}_spans.json").read_text(encoding="utf-8"))["spans"]
+        # an unchanged span (same box + text) keeps its owner, or stays untranslated if the translator left it out
+        owner = {sid: idx for idx, item in enumerate(tr["items"]) for sid in item.get("span_ids", [])}
+        exact = {(tuple(s["box"]), s["text"]): s["id"] for s in old.values()}
+        claims: dict[str, tuple[int, int]] = {}  # new span id -> (item index, overlap)
+        rank: dict[str, tuple[int, int, int]] = {}  # new span id -> position of its best old span in the item
+        for s in new:
+            hit = exact.get((tuple(s["box"]), s["text"]))
+            if hit is not None:
+                if hit in owner:
+                    claims[s["id"]] = (owner[hit], 1 << 62)
+                    rank[s["id"]] = (tr["items"][owner[hit]]["span_ids"].index(hit), 0, 0)
+                continue
+            x1, y1, x2, y2 = s["box"]
+            area = max(1, (x2 - x1) * (y2 - y1))
+            for idx, item in enumerate(tr["items"]):
+                ids = [i for i in item.get("span_ids", []) if i in old]
+                ovs = [_overlap(s["box"], [old[i]["box"][0] - 3, old[i]["box"][1] - 3,
+                                           old[i]["box"][2] + 3, old[i]["box"][3] + 3]) for i in ids]
+                ov = min(sum(ovs), area)
+                if ovs and ov >= 0.5 * area and ov > claims.get(s["id"], (-1, 0))[1]:
+                    claims[s["id"]] = (idx, ov)
+                    rank[s["id"]] = (max(range(len(ids)), key=lambda j: ovs[j]), y1, x1)
+        owned: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for s in new:
+            if s["id"] in claims:
+                owned[claims[s["id"]][0]].append(s)
+        items, lost, changed = [], 0, 0
+        for idx, item in enumerate(tr["items"]):
+            if not item.get("span_ids"):
+                items.append(item)  # manual `box` item: independent of spans
+                continue
+            mine = sorted(owned.get(idx, []), key=lambda s: rank[s["id"]])  # keep the translator's reading order
+            if not mine:
+                lost += 1
+                continue
+            a = _norm_text([old[i]["text"] for i in item["span_ids"] if i in old])
+            b = _norm_text([s["text"] for s in mine])
+            if difflib.SequenceMatcher(None, a, b).ratio() < 0.8:
+                changed += 1
+            items.append({**item, "span_ids": [s["id"] for s in mine]})
+        (wd / "translations" / tf.name).write_text(
+            json.dumps({**tr, "items": items}, ensure_ascii=False, indent=1), encoding="utf-8")
+        stats[page] = {"remap_lost": lost, "remap_changed": changed}
+    if (src_wd / "repeat.json").is_file():  # repeat rules match by text: they apply to the new spans as they are
+        shutil.copyfile(src_wd / "repeat.json", wd / "repeat.json")
+    return stats
 
 
 # ----------------------------------------------------------------------------------------------- layer metrics
@@ -433,7 +522,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         label = args.label or (commit + ("-dirty" if dirty else ""))
         official = not dirty and not args.label
         name = args.suite + (f"-{suite['tag']}" if suite.get("tag") else "")  # tag = data version of the suite
-        out = (RESULTS if official else SCRATCH) / f"{name}_{label}{'_prep' if args.prepare else ''}"
+        mode = "e2e" if args.e2e else "prepare" if args.prepare else "render"
+        suffix = {"e2e": "_e2e", "prepare": "_prep", "render": ""}[mode]
+        out = (RESULTS if official else SCRATCH) / f"{name}_{label}{suffix}"
         if out.exists():
             if not args.force:
                 print(f"ERROR: {out} exists; results are never overwritten (pass --force for scratch runs).")
@@ -448,33 +539,41 @@ def cmd_run(args: argparse.Namespace) -> int:
         dirs: dict[str, Path] = {}
         input_hash: dict[str, str] = {}
         required_hash: dict[str, str] = {}
+        timing: dict[str, dict[str, float]] = {}
         for dname, src_wd in _suite_dirs(suite).items():
             input_hash[dname] = _sha_files(_input_files(src_wd))
             gt_files = list(_gt_dir(src_wd).glob("page_*.json"))
             if gt_files:
                 required_hash[dname] = _sha_files(gt_files)
             wd = tmp / "work" / dname
-            if args.prepare:
+            tm = timing.setdefault(dname, {})
+            remap: dict[int, dict[str, int]] = {}
+            if mode in ("prepare", "e2e"):
                 man = json.loads((src_wd / "manifest.json").read_text(encoding="utf-8"))
                 spec = ",".join(str(p["page"]) for p in man["pages"])
-                _run_cli(src, "--mode", "prepare", man["source_pdf"], "--work-dir", str(wd), "--pages", spec)
+                _run_cli(src, "--mode", "prepare", man["source_pdf"], "--work-dir", str(wd), "--pages", spec,
+                         timing=tm, key="prepare_s")
+                if mode == "e2e":
+                    remap = _remap_translations(src_wd, wd)
             else:
                 shutil.copytree(src_wd, wd, ignore=shutil.ignore_patterns("rendered", "rendered_previews"))
             dirs[dname] = wd
             page_nums = sorted(int(p.stem.split("_")[1]) for p in (wd / "pages").glob("page_*_spans.json"))
-            if args.prepare:
+            if mode == "prepare":
                 for p in page_nums:
                     pages[f"{dname}/p{p}"] = _prepare_metrics(wd, p, src_wd)
                 continue
             # schema errors (e.g. GROUP_SPREAD) exit non-zero but are measured, not fatal
-            warns = _render_warnings(_run_cli(src, "--mode", "render", "--work-dir", str(wd), allow_fail=True))
+            warns = _render_warnings(_run_cli(src, "--mode", "render", "--work-dir", str(wd), allow_fail=True,
+                                              timing=tm, key="render_s"))
             pdf = tmp / f"{dname}.pdf"
-            _run_cli(src, "--mode", "build-pdf", "--work-dir", str(wd), "--out-pdf", str(pdf))
+            _run_cli(src, "--mode", "build-pdf", "--work-dir", str(wd), "--out-pdf", str(pdf), timing=tm, key="build_pdf_s")
             pdfm = _pdf_metrics(pdf)
             tr_pages = sorted(int(p.stem.split("_")[1]) for p in (wd / "translations").glob("page_*.json"))
             for p in tr_pages:
                 row = _prepare_metrics(wd, p, src_wd)
                 row.update(_typography(wd, p))
+                row.update(remap.get(p, {}))
                 regions = _required(src_wd, p)
                 if regions is not None:
                     row["required_uncovered"] = _required_uncovered(wd, p, regions)
@@ -487,7 +586,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 prev = wd / "rendered_previews" / f"page_{p:04d}.jpg"
                 if prev.is_file():
                     shutil.copyfile(prev, stage / "snap" / f"{dname}_p{p}.jpg")
-        expectations = _run_expectations(args.suite, pages, dirs, "prepare" if args.prepare else "render")
+        expectations = _run_expectations(args.suite, pages, dirs, "prepare" if mode == "prepare" else "render")
         totals: Counter = Counter()
         for row in pages.values():
             for k, v in row.items():
@@ -502,7 +601,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             "commit": commit,
             "rev": args.rev or "working tree",
             "dirty": dirty,
-            "mode": "prepare" if args.prepare else "render",
+            "mode": mode,
+            "machine": platform.node(),
             "engine_src_hash": _sha_files(list(src.glob("*.py"))),
             "input_hash": input_hash,
             "required_hash": required_hash,
@@ -511,7 +611,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         }
         (stage / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         (stage / "metrics.json").write_text(
-            json.dumps({"totals": dict(totals), "pages": pages, "expectations": expectations}, ensure_ascii=False, indent=1),
+            json.dumps({"totals": dict(totals), "timing": timing, "pages": pages, "expectations": expectations},
+                       ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -520,6 +621,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         known = [e for e in expectations if e.get("xfail")]
         print(f"[{args.suite}] {label} -> {out}")
         print("totals: " + ", ".join(f"{k}={totals[k]}" for k in METRICS if k in totals))
+        print("timing: " + ", ".join(f"{k}={round(sum(t.get(k, 0) for t in timing.values()), 1)}s"
+                                     for k in TIMING if any(k in t for t in timing.values())))
         print(f"expectations: {sum(e['pass'] for e in hard)}/{len(hard)} pass"
               + (f" | open bugs (xfail): {sum(not e['pass'] for e in known)}/{len(known)} still failing" if known else ""))
         for e in expectations:
@@ -637,7 +740,22 @@ def cmd_compare(args: argparse.Namespace) -> int:
         lines.append(f"- {_exp_label(e, before)} `{e['page']}` {e['check']}: {e['detail']} — {e.get('note', '')}")
 
     changed_pages: list[str] = []
-    if ma["mode"] == "render":
+    slow: list[str] = []
+    ta, tb = xa.get("timing", {}), xb.get("timing", {})
+    if ta and tb:
+        lines += ["", "## Timing (wall-clock seconds)", ""]
+        if ma.get("machine") != mb.get("machine"):
+            lines.append(f"- machines differ ({ma.get('machine')} vs {mb.get('machine')}): timing not comparable")
+        lines += ["| Dir | Step | A | B | Verdict |", "| :-- | :-- | --: | --: | :-- |"]
+        for dname in sorted(set(ta) & set(tb)):
+            for k in TIMING:
+                if k in ta[dname] and k in tb[dname]:
+                    a, b = ta[dname][k], tb[dname][k]
+                    v = "SLOWER" if b > SLOW_RATIO * a and b - a > SLOW_MIN_S else "~"
+                    if v == "SLOWER" and ma.get("machine") == mb.get("machine"):
+                        slow.append(f"{dname}:{k} {a}s -> {b}s")
+                    lines.append(f"| {dname} | {k} | {a} | {b} | {v} |")
+    if ma["mode"] in ("render", "e2e"):
         lines += ["", "## Pixel changes (rendered previews)", ""]
         for img_b in sorted((db / "snap").glob("*.jpg")):
             img_a = da / "snap" / img_b.name
@@ -672,10 +790,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
     fixed = [e for e in xb.get("expectations", []) if e.get("xfail") and e["pass"] and not ea.get(_exp_key(e))]
     print(f"report -> {out / 'report.md'}")
     print(f"pages with pixel changes: {len(changed_pages)} | metric better: {len(better_pages)} | metric WORSE: {len(worse_pages)}"
-          f" | totals WORSE: {worse_total} | expectations regressed: {len(regressed)} | open bugs fixed (XPASS): {len(fixed)}")
+          f" | totals WORSE: {worse_total} | expectations regressed: {len(regressed)} | open bugs fixed (XPASS): {len(fixed)}"
+          f" | SLOWER: {len(slow)}")
     for w in worse_pages[:30]:
         print(f"  WORSE {w}")
-    return 1 if (worse_pages or regressed) else 0
+    for w in slow:
+        print(f"  SLOWER {w}")
+    return 1 if (worse_pages or regressed or slow) else 0
 
 
 def cmd_seed_required(args: argparse.Namespace) -> int:
@@ -733,7 +854,10 @@ def main() -> int:
     r = sub.add_parser("run", help="measure one engine on a frozen suite")
     r.add_argument("--suite", choices=sorted(SUITES), required=True)
     r.add_argument("--rev", help="git revision to measure (temporary worktree); default: the working tree")
-    r.add_argument("--prepare", action="store_true", help="re-prepare the source PDFs and measure the prepare layer only")
+    mode = r.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true", help="re-prepare the source PDFs and measure the prepare layer only")
+    mode.add_argument("--e2e", action="store_true",
+                      help="re-prepare, remap the frozen translations onto the new spans, then render (prepare changes end to end)")
     r.add_argument("--label", help="custom label (always goes to scratch/, never to official results/)")
     r.add_argument("--note", default="", help="free-text note stored in meta.json")
     r.add_argument("--force", action="store_true", help="overwrite an existing scratch result")

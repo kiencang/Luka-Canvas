@@ -24,6 +24,11 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
   - Kiểm tra `xfail` cho 12 lỗi đang mở; sửa được lỗi nào thì báo XPASS.
   - Lệnh `seed-required` dùng để lập đáp án khi thêm trang.
   - Mốc mới: `core-r2_5b93e28`.
+- **Đo trọn đường đi cho thay đổi ở prepare, và đo thời gian (dành cho phát triển):**
+  - `run --e2e` prepare lại PDF gốc, ánh xạ bản dịch đóng băng sang vùng chữ mới, rồi dựng ảnh như thường. Prepare không đổi thì bản dịch ánh xạ ra y hệt (đã kiểm trên 23 trang).
+  - Hai chỉ số mới: `remap_lost` (mục không còn vùng chữ để gắn) và `remap_changed` (vùng chữ mới đọc khác chữ cũ).
+  - Mỗi lần chạy ghi thời gian prepare/render/build-pdf theo tài liệu. `compare` báo `SLOWER` khi chậm hơn 1,5 lần và hơn 5 giây trên cùng máy.
+  - Mốc mới: `core-r2_5f1400e`, `core-r2_5f1400e_e2e`, `core-r2_dd6b5f1_e2e`.
 
 ### Fixed
 - **Vùng chữ OCR không còn gộp qua đường kẻ bảng:** Tesseract đọc đường kẻ dọc cắt ngang dòng chữ thành `|` (thường rộng 11px, vượt ngưỡng lọc cũ 10px, và trên trang scan không có đường kẻ vector nào). Nay mọi token chỉ gồm `|` được coi là một đường kẻ ảo, và từ có `|` dính liền (`sizeltem|`, `|30.5|3.5/29|`) được cắt tại từng dấu `|`. Trên OCR thô 6 trang catalog JIS đã hết các vùng gộp kiểu `acting | Pull`, `A | AB | AC`, `St<50 | St=75`. Prepare lại cả 14 trang JIS: vùng chữ chứa `|` 56 → 0, ký tự `|` lọt vào lớp chữ PDF 20 → 0, mục `box` thủ công 18 → 16, và tiêu đề bảng trước bị bỏ sót (`Bore size\Item`) nay được quy tắc `repeat` dịch tự động.
