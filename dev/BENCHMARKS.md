@@ -95,7 +95,7 @@ Giới hạn đã biết của các chỉ số:
 
 Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu; mục phải cách điểm tối đa 40px, cùng chữ ở chỗ khác không tính), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
 
-Chế độ `run` (chỉ render) đọc vùng chữ đóng băng, nên bỏ qua `max_metric` theo chỉ số prepare (`required_unspanned`, `rule_crossing_spans`...); `--prepare` bỏ qua các kiểm tra render; `--e2e` chấm tất cả.
+Chế độ `run` (chỉ render) đọc vùng chữ đóng băng, nên bỏ qua `max_metric` theo chỉ số prepare (`required_unspanned`, `rule_crossing_spans`...); `--prepare` bỏ qua các kiểm tra render; `--e2e` chấm tất cả. Trường `modes` (vd `["e2e"]`) giới hạn một kiểm tra vào các chế độ đó, cho kiểm tra render chỉ đúng khi prepare mới tìm ra vùng chữ.
 
 **Lỗi đang mở** ghi thành kiểm tra có `"xfail": true` (note bắt đầu bằng `MỞ:`). Chúng được báo `XFAIL` và không tính là hỏng. Khi một bản sửa làm kiểm tra đó đạt, `run`/`compare` báo **XPASS**: đó là bằng chứng đã sửa được lỗi. Sau đó bỏ cờ `xfail` để nó thành kiểm tra chặn hồi quy.
 
@@ -158,6 +158,9 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_9fa4985_e2e` | 8 | 0 | 5 | 114 | 31 | **12** | 17 | 18/18 | 12 còn hỏng |
 | `core-r3_b797d55` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | **15** | 15/15 | 5 còn hỏng |
 | `core-r3_b797d55_e2e` | 8 | 0 | 5 | 114 | 31 | 12 | **15** | 18/18 | 12 còn hỏng |
+| `core-r3_e5aee72` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | 15 | 15/15 | 4 còn hỏng |
+| `core-r3_e5aee72_prep` | — | — | — | — | — | **10** | — | 9/9 | 6 còn hỏng |
+| `core-r3_e5aee72_e2e` | 8 | 0 | 5 | 114 | 31 | **10** | **14** | 18/18 | 10 còn hỏng |
 
 ¹ Chế độ `run` đọc vùng chữ đóng băng nên `required_unspanned` ở đó là của dữ liệu vào, không phải của engine. Từ 0932a8d, `run` không chấm các kiểm tra `max_metric` theo chỉ số prepare nữa (chúng do `--prepare`/`--e2e` chấm), nên số kiểm tra của chế độ render giảm từ 16 xuống 15. `core-r3_1ac4f9d → core-r3_0932a8d`: 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy.
 
@@ -171,6 +174,8 @@ Chữ CAD nét vector và chữ trong hình trên trang chữ gốc (`0932a8d �
 Đọc lại quanh nhãn CAD ở 2x (`18a54da → 9fa4985`): `required_unspanned` 14 → 12 (JHF p42 2 → 1, JHF p9 1 → 0; còn `Ba*` bị OCR thành `Box`). JHF p9 vào danh sách kiểm tra cứng, JHF p42 siết còn tối đa 1. 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy. Prepare JHF 2 trang 7,1 → 7,8–9,4 giây; 21 trang JHF chậm thêm khoảng 2 giây. Trên 21 trang JHF chỉ thêm mảnh thật (`HOLE DIA.`, `(4) THREADED`, `Bx + (3 X STROKE)`); 12 trang `native` không thêm vùng rác mới (`UCHER` thành `BUCHER`).
 
 Quy tắc lặp chịu 1 ký tự OCR nhầm (`9fa4985 → b797d55`, render và `_e2e`): `required_uncovered` 17 → 15. JIS p7 `AB+8troke` nhận quy tắc `AB+Stroke`; JIS p12 `AtStroke` nhận `A+ Stroke` (dịch `A+ Hành trình`). 2 trang đổi ảnh, cả hai đúng; JIS p12 vào danh sách kiểm tra cứng. Bộ `native` (so với `native_d53fbf4`) không đổi điểm ảnh nào, bộ `jis` 10/10.
+
+Lượt OCR thứ hai trên trang scan (`b797d55 → e5aee72`): `required_unspanned` 12 → 10 (AirTAC p9 `C+Stroke`, JIS p13 `Aluminum alloy`), `required_uncovered` ở `_e2e` 15 → 14 (`C+Stroke` nhận quy tắc lặp có sẵn, dịch thành `C+Hành trình`). 2 lỗi mở đã sửa (XPASS), chuyển thành kiểm tra cứng; kiểm tra phủ của AirTAC p9 chỉ chấm ở `--e2e` (trường `modes` mới) vì bản dịch đóng băng không có vùng chữ này. Render 0 trang đổi ảnh; `_e2e` chỉ đổi AirTAC p9. Prepare JIS 99–124 giây (dao động giữa các lần chạy như trước), AirTAC 12 → 14, NASA 12 → 16 giây. Ngoài bộ đo: 0 vùng thừa trên 5 trang danh mục phụ tùng scan (t08, t11); NASA p56/p59 đọc thêm chú thích biểu đồ thật; NSK p29 (chữ trên nền ảnh) đọc thêm câu thật mà lượt đầu chỉ ra mảnh rác.
 
 Nhãn chữ dọc trên trang scan (ứng viên so với `core-r3_d53fbf4`, cả `_prep` lẫn `_e2e`):
 - `required_unspanned` 37 → 30: NASA p54 8 → 3 (còn 3 nhãn chéo ~40°), JIS p11 2 → 0. 0 kiểm tra hồi quy.

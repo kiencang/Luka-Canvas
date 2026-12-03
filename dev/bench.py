@@ -494,6 +494,8 @@ def _run_expectations(
         # under test: it is checked by `--prepare` and `--e2e` instead.
         if mode == "render" and exp["check"] == "max_metric" and exp["metric"] in PREPARE_METRICS:
             continue
+        if "modes" in exp and mode not in exp["modes"]:
+            continue  # e.g. a render check that only holds once prepare finds the label (`--e2e`)
         pats = _page_patterns(exp)
         targets = [k for k in pages if any(fnmatch.fnmatchcase(k, pt) for pt in pats)]
         if not targets:
