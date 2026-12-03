@@ -142,6 +142,9 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_dd6b5f1` (v0.3.0) | 12 | 1 | 15 | 131 | 43 | 37 | 57 | 9/12 | 12 còn hỏng |
 | `core-r3_c1a82bc` | 8 | 0 | 5 | 114 | 43 | 37 | 55 | 12/12 | 12 còn hỏng |
 | ứng viên: nhãn nằm trong vùng chữ (`scratch\core-r3_c1a82bc-dirty`) | 8 | 0 | 5 | 114 | 31 | 37 | **17** | 16/16 | 12 còn hỏng |
+| `core-r3_1ac4f9d` (v0.4.0) | 8 | 0 | 5 | 114 | 31 | 37 | 17 | 16/16 | 12 còn hỏng |
+
+`core-r3_dd6b5f1 → core-r3_1ac4f9d` (v0.3.0 → v0.4.0): 18 trang đổi ảnh, 26 chỉ số tốt lên, 1 `WORSE` đã biết (`misumi/p2` `family_mix` 6 → 7, có từ 690842b), 0 kiểm tra hồi quy. Ảnh so sánh tiêu biểu: `no-upload-dev\bench\scratch\v0.3.0_vs_v0.4.0.png`.
 
 - `required_unspanned` 41 (r2) → 37 (r3) chỉ do cách tính mới (vùng chữ chứa vùng đáp án cũng được đọc): Misumi 6 → 3 (ô gộp vẫn đọc được chữ), NASA p54 9 → 8.
 - Ứng viên so với `core-r3_c1a82bc`: 10 trang JIS đổi ảnh, 14 chỉ số tốt lên, 0 xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. Bộ `native` không đổi điểm ảnh nào. Đã xem mọi ảnh ghép: 39 nhãn được tách (36 `Thru.hole`, 3 `Stroke≤100`/`Stroke>100`), mã và số giữ nguyên; `NO.` → `STT`, `Without`+`magnet` → `Không nam châm`, `CB: CBtype` → `CB: Loại CB`.
