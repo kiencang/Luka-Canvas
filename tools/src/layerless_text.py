@@ -50,6 +50,99 @@ def _absorb_neighbours(anchor: dict[str, Any], others: list[dict[str, Any]]) -> 
     return joined
 
 
+_SIGNS = frozenset("+=&/")
+REFINE_SCALE = 2
+
+
+def _keep_word(wd: dict[str, Any]) -> bool:
+    if wd["conf"] < MIN_WORD_CONF:
+        return False
+    return any(ch.isalnum() for ch in wd["text"]) or (wd["text"] in _SIGNS and wd["conf"] >= MIN_LINE_CONF)
+
+
+def _labels(words: list[dict[str, Any]], v_lines: list[list[float]] | None) -> list[dict[str, Any]]:
+    """Confident word-bearing lines, each joined with the short pieces beside it."""
+    pieces = group_words_into_spans(words, v_lines=v_lines)
+    anchors = [s for s in pieces if s["conf"] >= MIN_LINE_CONF and _has_word(s["text"])]
+    pool = list(pieces)
+    spans = []
+    for sp in anchors:
+        if not any(sp is p for p in pool):
+            continue  # already joined to an earlier label ("MOUNTING" + "HOLES")
+        pool.remove(sp)
+        while _absorb_neighbours(sp, pool):
+            pass
+        spans.append(sp)
+    return spans
+
+
+def _crop_around(box: list[int], w: int, h: int) -> list[int]:
+    lh = max(8, box[3] - box[1])
+    return [max(0, box[0] - 8 * lh), max(0, box[1] - 2 * lh), min(w, box[2] + 8 * lh), min(h, box[3] + 2 * lh)]
+
+
+def _merge_boxes(boxes: list[list[int]]) -> list[list[int]]:
+    out: list[list[int]] = []
+    for b in sorted(boxes):
+        b = list(b)
+        merged = True
+        while merged:
+            merged = False
+            for o in out:
+                if b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3]:
+                    out.remove(o)
+                    b = [min(b[0], o[0]), min(b[1], o[1]), max(b[2], o[2]), max(b[3], o[3])]
+                    merged = True
+                    break
+        out.append(b)
+    return out
+
+
+def _score(wd: dict[str, Any]) -> float:
+    return wd["conf"] * sum(ch.isalnum() for ch in wd["text"])
+
+
+def _pick_readings(base: list[dict[str, Any]], refined: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge page-scale and double-scale words: where they overlap, keep the more confident, longer reading."""
+    out = list(base)
+    for wd in refined:
+        rivals = [b for b in out if min(b["x2"], wd["x2"]) - max(b["x1"], wd["x1"]) > 0
+                  and min(b["y2"], wd["y2"]) - max(b["y1"], wd["y1"]) > 0.3 * min(b["h"], wd["h"])]
+        if all(_score(wd) > _score(b) for b in rivals):
+            out = [b for b in out if not any(b is r for r in rivals)] + [wd]
+    return out
+
+
+def _ocr_mosaic(masked: np.ndarray, crops: list[list[int]], path: Path, ocr: Any) -> list[dict[str, Any]]:
+    """OCR the crops at REFINE_SCALE stacked in one image; words come back in page coordinates."""
+    k, gap = REFINE_SCALE, 40
+    parts = [Image.fromarray(masked[y1:y2, x1:x2]).resize(((x2 - x1) * k, (y2 - y1) * k), Image.Resampling.LANCZOS)
+             for x1, y1, x2, y2 in crops]
+    canvas = Image.new("RGB", (max(p.width for p in parts) + 2 * gap, sum(p.height + gap for p in parts) + gap),
+                       "white")
+    offsets = []
+    y = gap
+    for p in parts:
+        canvas.paste(p, (gap, y))
+        offsets.append(y)
+        y += p.height + gap
+    canvas.save(path)
+    out = []
+    for wd in ocr(path):
+        cy = 0.5 * (wd["y1"] + wd["y2"])
+        for (x1, y1, _x2, _y2), oy, p in zip(crops, offsets, parts, strict=True):
+            if oy <= cy < oy + p.height:
+                if wd["x1"] <= gap + 2 or wd["x2"] >= gap + p.width - 2 or wd["y1"] <= oy + 2                         or wd["y2"] >= oy + p.height - 2:
+                    break  # a word cut by the crop edge: the page-scale reading stays
+                bx = [x1 + (wd["x1"] - gap) / k, y1 + (wd["y1"] - oy) / k, x1 + (wd["x2"] - gap) / k,
+                      y1 + (wd["y2"] - oy) / k]
+                bx = [int(round(v)) for v in bx]
+                out.append({**wd, "x1": bx[0], "y1": bx[1], "x2": bx[2], "y2": bx[3],
+                            "w": bx[2] - bx[0], "h": bx[3] - bx[1]})
+                break
+    return out
+
+
 def ocr_layerless_text(
     png_path: Path,
     native_boxes: list[list[int]],
@@ -74,15 +167,20 @@ def ocr_layerless_text(
     with tempfile.TemporaryDirectory(prefix="luka_layerless_") as tmp:
         img_path = Path(tmp) / "masked.png"
         Image.fromarray(masked).save(img_path)
-        words = run_tesseract_tsv(img_path, tess_exe, tess_data, psm=11, timeout_seconds=timeout_seconds,
-                                  omp_threads=omp_threads)
-    words = [wd for wd in words if wd["conf"] >= MIN_WORD_CONF and any(ch.isalnum() for ch in wd["text"])]
-    pieces = group_words_into_spans(words, v_lines=v_lines)
-    spans = [s for s in pieces if s["conf"] >= MIN_LINE_CONF and _has_word(s["text"])]
-    others = [s for s in pieces if not any(s is a for a in spans)]
-    for sp in spans:
-        while _absorb_neighbours(sp, others):
-            pass
+
+        def ocr(path: Path) -> list[dict[str, Any]]:
+            return [wd for wd in run_tesseract_tsv(path, tess_exe, tess_data, psm=11, timeout_seconds=timeout_seconds,
+                                                   omp_threads=omp_threads) if _keep_word(wd)]
+
+        words = ocr(img_path)
+        spans = _labels(words, v_lines)
+        if spans:
+            # Small CAD lettering loses pieces at page scale ("OPTION", "+", the "HOLES" of "R HOLES"):
+            # read the surroundings of every label again at double scale, all in one mosaic.
+            crops = _merge_boxes([_crop_around(sp["box"], w, h) for sp in spans])
+            refined = _ocr_mosaic(masked, crops, Path(tmp) / "mosaic.png", ocr)
+            words = _pick_readings(words, refined)
+            spans = _labels(words, v_lines)
     if not spans:
         return []
     meas = measure_page_spans(page_rgb, spans)

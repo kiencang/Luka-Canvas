@@ -17,7 +17,7 @@ SRC_DIR = REPO_ROOT / "tools" / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from layerless_text import _absorb_neighbours, _has_word, ocr_layerless_text  # noqa: E402
+from layerless_text import _absorb_neighbours, _has_word, _labels, _merge_boxes, _pick_readings, ocr_layerless_text  # noqa: E402
 from ocr_parser import find_tesseract_bin  # noqa: E402
 from prepare_engine import prepare_pdf  # noqa: E402
 
@@ -52,6 +52,30 @@ class TestFilters(unittest.TestCase):
         self.assertEqual(anchor["text"], "C LOCATION OF")
         self.assertEqual(anchor["box"], [440, 826, 618, 846])
         self.assertEqual([o["text"] for o in others], ["far", "below"])
+
+    def test_adjacent_labels_join_into_one_line(self) -> None:
+        def word(x1: int, text: str, y1: int = 848, h: int = 20, conf: float = 95.0) -> dict:
+            return {"x1": x1, "y1": y1, "x2": x1 + 14 * len(text), "y2": y1 + h, "w": 14 * len(text), "h": h,
+                    "conf": conf, "text": text}
+        # Different glyph heights split the line in grouping; both halves are labels and must join again.
+        spans = _labels([word(478, "MOUNTING"), word(610, "HOLES", y1=851, h=16)], None)
+        self.assertEqual([s["text"] for s in spans], ["MOUNTING HOLES"])
+
+    def test_double_scale_reading_replaces_a_weaker_one_only(self) -> None:
+        def word(box: list[int], text: str, conf: float) -> dict:
+            return {"x1": box[0], "y1": box[1], "x2": box[2], "y2": box[3], "w": box[2] - box[0],
+                    "h": box[3] - box[1], "conf": conf, "text": text}
+        base = [word([100, 100, 160, 118], "STROKE", 96), word([200, 100, 260, 118], "TROKE", 70)]
+        refined = [word([101, 100, 161, 118], "STR0KE", 60), word([195, 100, 262, 118], "STROKE", 95),
+                   word([300, 100, 360, 118], "OPTION", 95)]
+        self.assertEqual(sorted(w["text"] for w in _pick_readings(base, refined)), ["OPTION", "STROKE", "STROKE"])
+        self.assertIn(96, [w["conf"] for w in _pick_readings(base, refined)])
+
+    def test_overlapping_crops_merge(self) -> None:
+        # [15,0,32,6] links the first two, and the grown box then reaches [28,18,40,40].
+        self.assertEqual(sorted(_merge_boxes([[0, 0, 10, 10], [28, 18, 40, 40], [5, 5, 20, 20], [15, 0, 32, 6]])),
+                         [[0, 0, 40, 40]])
+        self.assertEqual(sorted(_merge_boxes([[0, 0, 10, 10], [20, 20, 30, 30]])), [[0, 0, 10, 10], [20, 20, 30, 30]])
 
     def test_much_taller_neighbour_is_not_joined(self) -> None:
         anchor = _piece([100, 100, 200, 118], "BORE")
