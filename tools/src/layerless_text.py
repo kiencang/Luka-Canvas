@@ -126,7 +126,7 @@ def _ocr_mosaic(masked: np.ndarray, crops: list[list[int]], path: Path, ocr: Any
         canvas.paste(p, (gap, y))
         offsets.append(y)
         y += p.height + gap
-    canvas.save(path)
+    canvas.save(path, compress_level=1)
     out = []
     for wd in ocr(path):
         cy = 0.5 * (wd["y1"] + wd["y2"])
@@ -166,11 +166,14 @@ def ocr_layerless_text(
         masked[max(0, y1 - MASK_PAD):min(h, y2 + MASK_PAD), max(0, x1 - MASK_PAD):min(w, x2 + MASK_PAD)] = 255
     with tempfile.TemporaryDirectory(prefix="luka_layerless_") as tmp:
         img_path = Path(tmp) / "masked.png"
-        Image.fromarray(masked).save(img_path)
+        Image.fromarray(masked).save(img_path, compress_level=1)
 
         def ocr(path: Path) -> list[dict[str, Any]]:
+            # Light-on-dark text sits in native banners (masked out); skipping Tesseract's inverted retry of
+            # weak lines saves ~17% with no word lost on the test pages.
             return [wd for wd in run_tesseract_tsv(path, tess_exe, tess_data, psm=11, timeout_seconds=timeout_seconds,
-                                                   omp_threads=omp_threads) if _keep_word(wd)]
+                                                   omp_threads=omp_threads, config=("tessedit_do_invert=0",))
+                    if _keep_word(wd)]
 
         words = ocr(img_path)
         spans = _labels(words, v_lines)

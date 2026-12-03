@@ -74,8 +74,9 @@ def run_tesseract_tsv(
     lang: str = "eng",
     timeout_seconds: int = 45,
     omp_threads: int | None = None,
+    config: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
-    """Run tesseract.exe on `image_path` and return parsed level-5 word boxes."""
+    """Run tesseract.exe on `image_path` and return parsed level-5 word boxes (`config`: extra "name=value")."""
     env = os.environ.copy()
     env["TESSDATA_PREFIX"] = str(tessdata_dir)
     if omp_threads is not None and omp_threads >= 1:
@@ -97,6 +98,8 @@ def run_tesseract_tsv(
             "-c",
             "tessedit_create_txt=0",
         ]
+        for opt in config:
+            cmd += ["-c", opt]
         proc = subprocess.run(
             cmd,
             env=env,
