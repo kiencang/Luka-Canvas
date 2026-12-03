@@ -44,7 +44,7 @@ Các trang của `core` và lý do chọn (tiêu chí: bản vẽ CAD dày, bả
 | `misumi` | 2 | Chữ gốc, 998 vùng chữ | Trang đôi cực dày: bảng giá, bảng mã nhiều tầng, chữ 12–15px, ô bị gộp trong lớp chữ gốc (`Nominal Thread Dia. Threaded`), ký hiệu font biểu tượng dính vào chữ |
 | `hiwin` | 15 | Chữ gốc | Bảng kích thước tiêu đề 4 tầng, chỉ số dưới (H₁, K₂) bị tách |
 | `mindman` | 1 | Chữ gốc | Bản vẽ CAD kỹ thuật, khung tên ô hẹp |
-| `nasa` | 23, 54 | Scan có lớp OCR cũ | p23: chú thích ảnh chụp; p54: biểu đồ có nhãn trục xoay 90°, nhãn vùng trên nền chấm, 3 nhãn chéo không dịch được (công cụ chỉ xoay 90°/270°), lớp OCR cũ toàn rác |
+| `nasa` | 23, 54 | Scan có lớp OCR cũ | p23: chú thích ảnh chụp; p54: biểu đồ có nhãn trục xoay 90°, nhãn vùng trên nền chấm, 3 nhãn chéo ~40° (đọc được từ b8ebc29), lớp OCR cũ toàn rác |
 | `jhf` | 9, 42 | Chữ gốc, nhãn CAD là đường cong vector | p42: ~18 nhãn CAD không có trong lớp chữ, phải lấy bằng `OcrRegion` rồi khai báo `box` |
 
 Đặc điểm cần nhớ khi đọc số:
@@ -169,6 +169,9 @@ Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc gi�
 | `core-r3_45d41e0_e2e` | 8 | 0 | 5 | 114 | 31 | 9 | 14 | 19/19 | 9 còn hỏng |
 | `core-r3_c56ac80_prep` | — | — | — | — | — | 9 | — | 9/9 | 5 còn hỏng |
 | `core-r3_c56ac80_e2e` | 8 | 0 | 5 | 114 | 31 | 9 | 14 | 19/19 | 9 còn hỏng |
+| `core-r3_b8ebc29` (render) | 8 | 0 | 5 | 114 | 31 | 37¹ | 15 | 15/15 | 4 còn hỏng |
+| `core-r3_b8ebc29_prep` | — | — | — | — | — | **6** | — | 9/9 | 4 còn hỏng |
+| `core-r3_b8ebc29_e2e` | 8 | 0 | 5 | 114 | 31 | **6** | 14 | 19/19 | 8 còn hỏng |
 
 ¹ Chế độ `run` đọc vùng chữ đóng băng nên `required_unspanned` ở đó là của dữ liệu vào, không phải của engine. Từ 0932a8d, `run` không chấm các kiểm tra `max_metric` theo chỉ số prepare nữa (chúng do `--prepare`/`--e2e` chấm), nên số kiểm tra của chế độ render giảm từ 16 xuống 15. `core-r3_1ac4f9d → core-r3_0932a8d`: 0 trang đổi ảnh, 0 chỉ số xấu đi, 0 kiểm tra hồi quy.
 
@@ -186,6 +189,20 @@ Quy tắc lặp chịu 1 ký tự OCR nhầm (`9fa4985 → b797d55`, render và 
 Lượt OCR thứ hai trên trang scan (`b797d55 → e5aee72`): `required_unspanned` 12 → 10 (AirTAC p9 `C+Stroke`, JIS p13 `Aluminum alloy`), `required_uncovered` ở `_e2e` 15 → 14 (`C+Stroke` nhận quy tắc lặp có sẵn, dịch thành `C+Hành trình`). 2 lỗi mở đã sửa (XPASS), chuyển thành kiểm tra cứng; kiểm tra phủ của AirTAC p9 chỉ chấm ở `--e2e` (trường `modes` mới) vì bản dịch đóng băng không có vùng chữ này. Render 0 trang đổi ảnh; `_e2e` chỉ đổi AirTAC p9. Prepare JIS 99–124 giây (dao động giữa các lần chạy như trước), AirTAC 12 → 14, NASA 12 → 16 giây. Ngoài bộ đo: 0 vùng thừa trên 5 trang danh mục phụ tùng scan (t08, t11); NASA p56/p59 đọc thêm chú thích biểu đồ thật; NSK p29 (chữ trên nền ảnh) đọc thêm câu thật mà lượt đầu chỉ ra mảnh rác.
 
 Tách dòng chữ gốc tại đường kẻ bảng nhìn thấy được (`e5aee72 → aecc904`): `required_unspanned` 10 → 9 (AirTAC p3 `size(mm) size(mm)`, lỗi mở cuối của AirTAC), `rule_crossing_spans` 200 → 198 (AirTAC p3, Misumi p2). AirTAC p3 vào danh sách kiểm tra cứng. 0 trang đổi ảnh ở cả render lẫn `_e2e` (bản dịch đóng băng của các ô này dùng khung thủ công), 0 kiểm tra hồi quy, prepare không chậm thêm (lần thử đầu đọc ký tự cho từng dòng làm JHF 7,6 → 14,5 giây; đọc một lần mỗi trang đã gỡ). Ngoài bộ đo: 0 dòng bị tách trên 18 trang `native` và 22 trang JHF, nơi bảng có đường phân cách vô hình.
+
+Nhãn chéo trên biểu đồ scan (`c56ac80 → b8ebc29`, render so với `45d41e0`):
+- `required_unspanned` 9 → 6: NASA p54 3 → 0, sửa lỗi mở cuối của prepare trên trang này. Kiểm tra `nasa/p54` tối đa 0 thành kiểm tra cứng. Kiểm tra phủ (`required_uncovered`) của p54 vẫn là lỗi mở về dữ liệu, vì bản dịch đóng băng chưa có mục cho 3 nhãn chéo.
+- **Ảnh và chỉ số:** 0 trang đổi ảnh ở cả ba chế độ, 0 chỉ số xấu đi, 0 kiểm tra hồi quy. Không trang nào khác của `core` có vùng chữ chéo. Vùng chữ NASA p54 66 → 61 vì rác của lớp OCR cũ dưới nhãn chéo đã bị thay.
+- **Thời gian prepare:** JIS 88,7 → 74,6 giây (dao động giữa các lần chạy), NASA 13,5 → 13,7.
+- **Dịch thử bằng `span_ids`, xem trên ảnh trang:**
+  - NASA p54: 3 nhãn nghiêng 40°, cùng cỡ 46, chữ thường. Đường cong và lưới giữ nguyên, chỗ xóa tô bằng hạt giấy scan.
+  - NASA p79: `OSCILLATING BEARING LIFE` nghiêng 75° sát đường cong; nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` gộp thành một mục, vẽ hai dòng trong một dải. Cả ba nhãn cỡ 43.
+- **Sửa trong lúc soi ảnh:**
+  - Nhãn chéo bị nhận nhầm là chữ đậm: nét đo ở góc nghiêng dày hơn ~0,4 px so với cùng kiểu chữ dựng thẳng, nên trừ đi phần chênh đó.
+  - Cỡ chữ bị đo phồng (62 thay vì 43) khi đường cong chạy dọc nhãn, hoặc khi nét gạch của đường đứt nằm cuối dòng: các nét này được xóa trước khi đo.
+  - Chỗ xóa tô một màu phẳng lộ thành vệt sáng trên giấy scan: nay tô bằng điểm ảnh giấy lấy mẫu quanh đó.
+  - Chữ dính đường lưới không đọc được: đường lưới ngang/dọc được xóa trên trang trước khi xoay thẳng nhãn, giữ nét chữ cắt ngang qua đường.
+- **Ngoài bộ đo:** 0 nhãn chéo giả trên 10 trang của 2 tài liệu scan quân đội (`08`, `11`) và 9 trang NASA khác. Mỗi trang scan tốn thêm 0,2–1,5 giây.
 
 Prepare chạy OCR song song với việc dựng trang (`45d41e0 → c56ac80`, `_prep` và `_e2e`):
 - **Kết quả:** 0 trang đổi ảnh, 0 chỉ số thay đổi, 0 kiểm tra hồi quy. Đầu ra trên 14 trang JIS giống hệt từng byte so với mã cũ (chỉ khác đường dẫn ảnh preview).
