@@ -2,7 +2,7 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
-## [Unreleased]
+## [0.5.1] - 2026-12-03
 ### Changed
 - **Prepare nhanh hơn khi có nhiều trang cần OCR:**
   - **Trước:** prepare dựng xong mọi trang rồi mới bắt đầu OCR, đo kiểu chữ trên một lõi, và chờ cả tài liệu xong lượt đầu mới khởi động lượt OCR thứ hai.
