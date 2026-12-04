@@ -156,8 +156,12 @@ asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang v�
 | `core-r4_46d18b6` (render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 11 | 20 | 26/26 | 5 còn hỏng |
 | `core-r4_46d18b6_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
 | `core-r4_46d18b6_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 9 | 20 | 32/32 | 9 còn hỏng |
+| `core-r4_5367e8c` (render; bộ đo mới³) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 12 | 1 | 26/26 | 5 còn hỏng |
+| `core-r4_5367e8c_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_5367e8c_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 10 | 1 | 32/32 | 9 còn hỏng |
 
 ¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
+³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 2 (còn NASA p54 N7, N11 tô phẳng trên nền chấm), `erase_residue` 12. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
 ² Mã v0.6.0 không ghi `bold`/`lines` vào `layout.json`, nên 8 kiểm tra `item_style` hỏng ở trường đó (góc và cỡ đều đạt), và không có ảnh sau bước xóa nên không có `erase_*`.
 
 Ba tiêu chí mới và điều chúng tìm ra (`2f4faf8 → 46d18b6`):
@@ -173,6 +177,11 @@ Ba tiêu chí mới và điều chúng tìm ra (`2f4faf8 → 46d18b6`):
 So sánh `2f4faf8 → 46d18b6`: render và `_e2e` chỉ đổi ảnh NASA p79 (nét đứt được giữ, đã xem), `_prep` không đổi; 0 chỉ số xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. Lượt ứng viên đầu báo `SLOWER` (prepare JIS 103 → 178 giây) do máy bận: đo riêng prepare AirTAC 12,5 giây cả hai mã, render JIS 32,9 (v0.6.0) / 34,7 (mới) / 36,3 giây (mới, chế độ bench ghi thêm ảnh sau bước xóa).
 
 `outside_changed_px` 396 (r3: 114) chủ yếu từ NASA p79 (274 px): dấu thanh dòng đầu của đoạn văn nhô trên khung và đầu dưới của nhãn chéo vẽ ra ngoài khung thẳng trục của nó, giống trường hợp t08 trong mục 3.
+
+Xóa chữ theo nét trên nền scan (`46d18b6 → 5367e8c`): chỉ NASA p54 đổi ảnh ở cả render và `_e2e`, `_prep` không đổi, 0 kiểm tra hồi quy, 0 `SLOWER`. 15/19 nhãn p54 dùng cách xóa mới; JIS, AirTAC, trang quân đội và NASA p23 (giấy trắng 254) giữ cách tô cũ (kiểm từng điểm ảnh: 0 khác biệt ngoài p54). Đã xem bằng mắt ảnh sau bước xóa và trang dịch:
+- **Tốt lên:** không còn mảng xám/trắng phẳng. Lưới chấm, cột caro, trục và đường cong đi qua nhãn N11/N12 được giữ; hạt giấy liền qua chỗ xóa ở các chú thích; ký hiệu nhỏ `(mm)` và dấu phẩy cũng được xóa.
+- **Còn lại:** N7 `REGION OF INCREASED LIFE` để lại vệt nhạt hình chữ vì chấm mịn quanh chữ được vá bằng nền sáng hơn. N11 còn một mảnh chữ `L` dính liền cột caro, và phần cột caro sát chữ bị khuyết. `erase_residue` p54 tăng 1 → 2: thêm đoạn đường viền dọc trong khung N7. Giữ lại là đúng (cách tô cũ xóa mất nó), nhưng chỉ số vẫn đếm.
+- **Đã thử và bỏ:** mở hình thái 1 px để tách chữ khỏi lưới mịn (làm vỡ nét chữ mảnh, mực sót tăng); lấy mẫu nền ngẫu nhiên khi không tìm được mảng sạch (vẽ lại hình chữ bằng tông lưới xám).
 
 ### 7.0a Mốc `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
 
