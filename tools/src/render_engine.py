@@ -999,7 +999,8 @@ _BOX_CLAIM_COVERAGE = 0.5
 # Share of ink-like pixels (outside the item's own spans) above which a flat fill would damage a picture.
 _FOREIGN_INK_RATIO = 0.03
 # Below that, a little foreign ink (a leader or dimension line crossing a label) is still cut by a flat fill:
-# erase such labels letter by letter, keeping the fill only as the fallback.
+# erase such labels letter by letter, keeping the fill only as the fallback (not paragraphs: body text has no
+# leaders, and a letter-wise pass over a whole column is slow).
 _LINE_INK_RATIO = 0.002
 # Two drawn texts collide when their ink rectangles overlap by this share of the smaller one.
 _INK_COLLISION_SHARE = 0.2
@@ -1403,7 +1404,7 @@ def render_page(
             foreign = _foreign_ink_ratio(orig_arr, final_box, owned, bg_rgb)
             if foreign > _FOREIGN_INK_RATIO:
                 eff_mode = "stroke_mask"
-            elif foreign > _LINE_INK_RATIO and snapped_cell is None:
+            elif foreign > _LINE_INK_RATIO and snapped_cell is None and not it["paragraph"]:
                 eff_mode, fill_mode = "stroke_mask", "solid"  # letter by letter, else the flat fill as before
         # Re-sample gradient endpoints on final_box when a horizontal/vertical banner expanded wider than base_box
         if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
