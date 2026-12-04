@@ -52,6 +52,15 @@ class TestTextureErase(unittest.TestCase):
         page[130:160, 120:400] = 0
         self.assertFalse(textured_background(page, BOX, (255, 255, 255), (0, 0, 0)))
 
+    def test_light_text_on_dark_is_left_to_the_fill(self) -> None:
+        page = np.zeros((300, 520, 3), dtype=np.uint8)
+        page[:] = (0, 110, 160)
+        page[130:160, 120:400] = 255
+        arr = page.copy()
+        self.assertFalse(erase_glyphs_textured(arr, page, BOX, (0, 110, 160), (255, 255, 255), 30, [list(BOX)],
+                                               colour_ink=True))
+        self.assertTrue((arr == page).all())
+
     def test_scan_grain_is_textured(self) -> None:
         page, _ = _scan(stipple=False)
         self.assertTrue(textured_background(page, BOX, (232, 232, 232), (15, 15, 15)))

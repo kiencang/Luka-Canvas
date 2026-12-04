@@ -116,6 +116,8 @@ def erase_glyphs_textured(
     region = orig[cy1:cy2, cx1:cx2]
     gray = region.astype(np.float32).mean(axis=2)
     bg, fg = float(np.mean(bg_rgb)), float(np.mean(fg_rgb))
+    if bg - fg < 40:
+        return False  # light text on a dark ground (or no contrast): left to the fill modes
     # scanned strokes are blurred: half the contrast cuts thin parts of a letter off into speck-sized bits that
     # would stay behind as grey fragments; 40 % of the way to the ink keeps each letter whole
     ink = gray < bg - 0.4 * (bg - fg)
