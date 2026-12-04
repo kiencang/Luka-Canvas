@@ -4,6 +4,22 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-04
+### Fixed
+- **Xóa nhãn trên bản vẽ chữ gốc không còn cắt cụt đường dẫn (leader):**
+  - **Trước:** nhãn có vài nét vẽ lọt vào khung, như đầu leader, mũi tên của đường kích thước hay khung viền quanh nhãn, vẫn bị tô phẳng cả khung. Mỗi leader mất một đoạn ở đầu sát chữ. Ví dụ: 10 nhãn quanh hình servo Omron G5, mũi tên dưới `AF+Adjustable Stroke` (JIS p5), đầu đường dẫn của `Cylinder` (Misumi p2), leader chéo của `4-ΦN Thru.hole` (JIS p13).
+  - **Nay:** nhãn như vậy được xóa theo từng chữ. Nét vẽ chạy ra ngoài khung giữ nguyên. Nếu không tách được chữ khỏi nét vẽ, bộ vẽ tô phẳng như cũ. Đoạn văn cũng giữ cách tô phẳng.
+- **Chữ nhỏ, nét mảnh trên bản vẽ không còn sót mẩu:**
+  - **Trước:** chữ cỡ ~13 px, như các chú thích quanh hình Omron, vỡ thành nhiều mẩu vài điểm ảnh. Các mẩu này bị bỏ qua như hạt giấy, hoặc chữ thường bị nhận nhầm là chấm nền. Kết quả là còn sót nguyên chữ "3" hay cả nhãn `External encoder connector (CN4)`.
+  - **Nay:** trên giấy sạch, mọi nét màu chữ nằm trong vùng chữ đều được xóa.
+- **Xóa hết những gì nằm trọn trong khung nhãn bản vẽ**, như cách tô phẳng vẫn làm. Ví dụ: dấu ngoặc cao bao quanh `(Nitrile Rubber)` (Misumi p2), chữ cái vùng chữ OCR bỏ sót. Nét nối vào một đường kẻ (leader gấp khúc từ vạch ngang) vẫn được giữ. Leader chéo mảnh được nhận liền một nét, không còn bị coi là các mẩu rời.
+
+### Changed (benchmark, chỉ dành cho phát triển)
+- **`erase_damage` không còn báo nhầm trên chữ rất nhỏ:**
+  - **Trước:** chữ mảnh ~13 px vỡ thành nhiều mẩu ≤16 điểm ảnh và không được tính là nét chữ. Nhãn xóa sạch vẫn bị báo hỏng: 9 nhãn ở Omron p6, và mục mở Misumi p2.
+  - **Nay:** trong vùng chữ, mẩu dài ra (không tròn như chấm nền) được tính là nét chữ. Viền mờ của chữ chỉ lấy điểm ảnh nhạt, không lấy đường kẻ đậm chạm chữ.
+  - Mục mở `erase_damage` của Misumi p2 được đóng. Bộ `native` thêm kỳ vọng `erase_damage` = 0.
+
 ## [0.6.1] - 2026-12-04
 ### Fixed
 - **Xóa chữ trên trang scan không còn để lại mảng tô phẳng và không cắt đường cong:** trước đây mỗi nhãn được xóa bằng một màu (hoặc dải chuyển màu) phủ cả khung. Trên giấy scan có hạt, chỗ xóa hiện thành mảng nhẵn khác hẳn nền. Trên nền chấm (NASA p54), mọi chấm trong khung mất sạch, đường cong và trục đi qua nhãn bị cắt.

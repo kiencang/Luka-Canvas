@@ -162,9 +162,13 @@ asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang v�
 | `core-r4_c892455` (render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 10 | 1 | 26/26 | 5 còn hỏng |
 | `core-r4_c892455_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
 | `core-r4_c892455_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 8 | 1 | 32/32 | 9 còn hỏng |
+| `core-r4_e4b132d` (render; bộ đo mới⁴) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 11 | 0 | 26/26 | 4 còn hỏng |
+| `core-r4_e4b132d_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_e4b132d_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 9 | 0 | 32/32 | 8 còn hỏng |
 
 ¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
 ³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 3 (còn NASA p54 N7, N11 tô phẳng trên nền chấm và Misumi p2), `erase_residue` 11. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
+⁴ Từ e4b132d, `erase_damage` tính mẩu dài ra nằm trong vùng chữ là nét chữ (chữ ~13 px nét mảnh vỡ thành mẩu ≤16 px), và viền mờ chỉ lấy điểm ảnh nhạt. Đo lại engine c892455 (mã a4f2f50) bằng bộ đo mới: `erase_damage` 1 → 0 (Misumi p2 A44 `Position of Highest Sensitivity`: đã xem, đường gióng còn nguyên, cờ cũ là báo nhầm); bộ `native` 9 mục báo nhầm ở Omron p6 → 0.
 ² Mã v0.6.0 không ghi `bold`/`lines` vào `layout.json`, nên 8 kiểm tra `item_style` hỏng ở trường đó (góc và cỡ đều đạt), và không có ảnh sau bước xóa nên không có `erase_*`.
 
 Ba tiêu chí mới và điều chúng tìm ra (`2f4faf8 → 46d18b6`):
@@ -189,6 +193,15 @@ Xóa chữ theo nét trên nền scan (`46d18b6 → 5367e8c`): chỉ NASA p54 đ
 Xóa nhãn trên bản vẽ theo từng chữ (`5367e8c → c892455`): 6 trang đổi ảnh ở render và `_e2e` (JIS p5, p13, p14, AirTAC p9, Misumi p2 và NASA p54 vài điểm ảnh), `_prep` không đổi, 0 chỉ số xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. `erase_residue` 12 → 10 (JIS p5 5 → 3). Đã xem từng vùng đổi: đường gióng dọc qua `Adjustable Stroke` (p5), đường dẫn chéo của `Thru.hole` (p13) và đường dẫn ở AirTAC p9 nay liền mạch, chữ vẫn sạch. Misumi p2 và NASA p54 không thấy khác biệt.
 - **Lượt ứng viên giữa chừng (5dbca57) bị chặn nhờ bench:** kiểm tra cứng `erase_residue` hỏng ở JHF p42 (mực sót 22 412 px). Tiêu đề chữ trắng trên dải xanh bị xóa như chữ tối, để lại các khối quanh chữ. Sửa trong c892455: chữ sáng trên nền tối giữ cách tô cũ, kèm test.
 - **Còn lại:** JIS p5 `AF+Adjustable Stroke` còn chóp trên chữ `S` dính đầu đường gióng; mẩu chữ `r` sát đường gióng ở C2.
+
+Nhãn có leader lọt vào khung xóa theo từng chữ (`c892455 → e4b132d`, v0.6.2): 7 trang đổi ảnh ở render và `_e2e`, `_prep` không đổi, 0 kiểm tra hồi quy, 0 `SLOWER`. Bộ `native` (so với `native_dd6b5f1`): 9 trang đổi ảnh, 0 chỉ số xấu đi, 3/3 kiểm tra (thêm `erase_damage` = 0). Đã xem từng vùng đổi:
+- **Tốt lên:** Omron G5 p6, 10 leader quanh hình servo nay đủ dài tới chữ (trước bị cụt một đoạn ở đầu), chữ nhỏ 13 px xóa sạch, không còn số "3" hay cả nhãn `External encoder connector (CN4)` sót lại. JIS p5 giữ mũi tên đường kích thước dưới `AF+Adjustable Stroke` và đầu leader `Không nam châm`. JIS p13/p14 giữ cả vạch ngang lẫn leader chéo của `4-ΦN Thru.hole`. Misumi p2 giữ đầu leader `Cylinder` và khung viền nhãn `Table 1`, dấu ngoặc cao quanh `(Nitrile Rubber)` được xóa.
+- `erase_residue` JIS p5 3 → 4: đoạn đường gióng dọc nằm trong vùng chữ C1/C2 nay được giữ (cách cũ xóa mất). Giữ là đúng, chỉ số vẫn đếm (như NASA p54 N7).
+- **Ứng viên bị loại nhờ xem bằng mắt:**
+  - Lượt đầu chuyển cả đoạn văn sang xóa từng chữ. JIS p10, p11 còn sót dấu chấm, chữ `A`, `ACO` lẫn trong chữ Việt.
+  - Lượt hai xóa mọi nét nằm trọn trong khung. Nó cắt leader chéo `Thru.hole` vì leader mảnh 1 px bị tách thành từng bậc 4-liên thông; sửa bằng nhóm 8-liên thông và bỏ qua nhóm chạm đường kẻ.
+  - Lượt ở 1916b7b làm render NASA chậm 10 → 15 giây: hai đoạn văn scan lớn ở p79 đi đường xóa từng chữ (1,5 giây mỗi đoạn) mà vẫn sót chữ `d` ở mép khung. e4b132d giữ cách tô phẳng cho đoạn văn.
+- **Còn lại:** JIS p11 hình bàn tay cạnh đoạn văn vẫn mất phần cổ tay như v0.6.1 (đoạn văn giữ cách tô phẳng). JIS p8 chữ `n` cuối dòng nằm ngoài vùng chữ OCR và lấn quá mép khung nên vẫn sót.
 
 ### 7.0a Mốc `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
 
