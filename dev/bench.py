@@ -451,7 +451,8 @@ def _erase_metrics(wd: Path, page: int, detail: list[tuple[str, str, float]] | N
     writes it when LUKA_BENCH_ERASED is set; engines older than the metric write nothing and get no value).
 
     * erase_residue / erase_residue_px: ink blobs of text colour lying wholly inside an item's source spans (inside
-      the slanted rectangle for a slanted label) that were ink in the source too. Rules, grid lines and curves that
+      the slanted rectangle for a slanted label) that were ink in the source too (on a level label at least a quarter
+      of the text line long: smaller dots are stipple the erase rightly keeps). Rules, grid lines and curves that
       run through the label reach outside the spans and are not counted. An item counts when its blobs hold >= 25 px.
     * erase_damage: items whose erase changed >= 4% of their box away from the source glyphs: a flat patch over stipple
       or scan grain, or drawing lines eaten by the erase. A clean erase only touches the letters.
@@ -509,6 +510,12 @@ def _erase_metrics(wd: Path, page: int, detail: list[tuple[str, str, float]] | N
             inside = ndimage.sum(reg, lab, idx)
             was_ink = ndimage.sum(ink_o, lab, idx)
             keep = (inside == size) & (was_ink >= 0.5 * size) & (size >= 4)
+            if not slanted:  # stipple dots inside the spans are background, kept by a clean erase: count blobs of
+                # at least a quarter of the text line
+                line = min(min(b[2] - b[0], b[3] - b[1]) for b in it["src_boxes"])
+                objs = ndimage.find_objects(lab)
+                ext = np.array([max(o_[0].stop - o_[0].start, o_[1].stop - o_[1].start) for o_ in objs])
+                keep &= ext >= 0.25 * line
             px = int(size[keep].sum())
             residue_px += px
             residue_items += px >= 25
@@ -529,6 +536,13 @@ def _erase_metrics(wd: Path, page: int, detail: list[tuple[str, str, float]] | N
             if nb:  # glyph strokes, not stipple dots or scan specks (<= 16 px)
                 sz = ndimage.sum(np.ones_like(lab_b), lab_b, np.arange(1, nb + 1))
                 glyphs = np.isin(lab_b, np.nonzero(sz > 16)[0] + 1)
+                # with the faint rims and hairlines of scanned letters, which a clean erase removes too: lighter ink
+                # connected to a glyph stroke, close to it
+                faint = (o < bg - 0.15 * (bg - fg) if fg < bg else o > bg + 0.15 * (fg - bg)) & area
+                faint &= ndimage.binary_dilation(glyphs, iterations=6)  # not a whole stipple field linked up
+                lab_f, nf = ndimage.label(faint, structure=np.ones((3, 3)))
+                if nf:
+                    glyphs |= np.isin(lab_f, np.unique(lab_f[glyphs & faint]))
         if area.sum() < 1500:
             continue
         off = (np.abs(e - o) > 25) & area & ~ndimage.binary_dilation(glyphs, iterations=3)

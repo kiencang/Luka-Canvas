@@ -4,10 +4,15 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 ### Fixed
+- **Xóa chữ trên trang scan không còn để lại mảng tô phẳng và không cắt đường cong:** trước đây mỗi nhãn được xóa bằng một màu (hoặc dải chuyển màu) phủ cả khung. Trên giấy scan có hạt, chỗ xóa hiện thành mảng nhẵn khác hẳn nền. Trên nền chấm (NASA p54), mọi chấm trong khung mất sạch, đường cong và trục đi qua nhãn bị cắt.
+  - **Nay:** khi giấy quanh nhãn có hạt scan, bộ vẽ chỉ xóa nét chữ, cả viền mờ của chữ, rồi vá mỗi chỗ bằng một mảng nền sạch cùng tông lấy ngay cạnh đó. Hạt giấy, chấm lưới, đường cong và đường kẻ được giữ nguyên.
+  - **Giữ nguyên cách cũ khi:** nhãn nằm trên giấy trắng (trang số, bảng catalog), người dịch chỉ định `bg_mode`, hoặc không tách được chữ khỏi hình vẽ (chữ dính liền đường cong). Trường hợp cuối vẫn tô như cũ để chữ chắc chắn mất.
+  - **Kết quả:** NASA p54: 15/19 nhãn dùng cách xóa mới, `erase_damage` 2 → 0. Không trang nào khác trong bộ `core` đổi ảnh.
 - **Xóa nhãn chéo không còn xóa nét đứt của đường cong biểu đồ:** ở NASA p79, nét đứt chạy sát nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` nằm trong dải xóa và có cỡ như một ký tự, nên bị xóa mất một đoạn dài. Nay nét dẹt (dài theo hướng nhãn, mỏng theo chiều ngang nhãn so với chiều cao chữ) được giữ lại; chữ, kể cả dấu gạch nối, vẫn bị xóa. Phát hiện nhờ chỉ số `erase_damage` mới của benchmark.
 
 ### Added (benchmark, chỉ dành cho phát triển)
 - Chỉ số `erase_residue` (mực chữ Anh còn sót sau khi xóa) và `erase_damage` (bước xóa đổi điểm ảnh ngoài nét chữ: mảng tô phẳng trên nền chấm, xóa nhầm nét bản vẽ), đo trên ảnh sau bước xóa mà renderer ghi khi đặt `LUKA_BENCH_ERASED`.
+- `erase_damage` tính viền mờ và nét mảnh của chữ scan là chữ; `erase_residue` không tính chấm nền nhỏ hơn 1/4 dòng chữ nằm trong khung chữ OCR. Cả hai trước đây báo nhầm khi bước xóa làm đúng.
 - Kiểm tra `item_style` (góc xoay, cỡ chữ, đậm, số dòng của mục đã vẽ); `layout.json` ghi thêm `bold` và `lines` cho từng mục.
 - Mốc dữ liệu `core-r4`: NASA thêm p79 và dịch nhãn dọc/chéo bằng `span_ids`; 6 trang scan quân đội làm trang đối chứng (`rotated_spans` phải bằng 0); chỉ số tham khảo `extra_spans` cho độ chính xác của prepare.
 

@@ -18,6 +18,7 @@ from diagonal_labels import erase_slanted_glyphs, rbox_polygon, slant_colors
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
 from repeat_rules import expand_repeat_rules, merge_rules, split_embedded_labels
 from span_quality import searchable_untouched, untranslated_hints
+from texture_erase import erase_glyphs_textured, textured_background
 
 
 def _read_ttf_cmap(font_path: Path) -> frozenset[int]:
@@ -1401,6 +1402,13 @@ def render_page(
         if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
             _, bg_rgb, bot_rgb, _ = _sample_ring_and_mode(orig_arr, final_box, fg_rgb, clip_bounds=sample_clip)
 
+        # On scan grain or a stipple field a fill over the whole box shows as a flat patch and cuts chart curves:
+        # erase only the letters there and refill them from the background beside them.
+        fill_mode = eff_mode
+        if (it["bg_mode"] == "auto" and eff_mode != "slant" and it["span_ids"]
+                and textured_background(orig_arr, final_box, bg_rgb, fg_rgb)):
+            eff_mode = "texture"
+
         # Remember how to widen this box later, but only for free-floating horizontal labels (not table cells).
         wide_args = None
         if it["expand"] is not False and snapped_cell is None and it["rotate"] == 0:
@@ -1413,6 +1421,7 @@ def render_page(
             "in_cell": snapped_cell is not None,
             "clip_bounds": sample_clip,
             "eff_mode": eff_mode,
+            "fill_mode": fill_mode,
             "bg_rgb": bg_rgb,
             "bot_rgb": bot_rgb,
             "fg_rgb": fg_rgb,
@@ -1423,6 +1432,14 @@ def render_page(
         if it["eff_mode"] == "slant":
             erase_slanted_glyphs(arr, orig_arr, it["rbox"], _slant_angle(it["rotate"]), it["bg_rgb"])
             continue
+        if it["eff_mode"] == "texture":
+            src = [spans_by_id[sid] for sid in it["span_ids"] if sid in spans_by_id]
+            sizes = [int((sp.get("style") or {}).get("size_px") or 0) for sp in src]
+            glyph_px = int(np.median([v for v in sizes if v > 0])) if any(sizes) else 24
+            if erase_glyphs_textured(arr, orig_arr, it["box"], it["bg_rgb"], it["fg_rgb"], glyph_px,
+                                     [sp["box"] for sp in src]):
+                continue
+            it["eff_mode"] = it["fill_mode"]  # letters not found apart from the drawing: fill as before
         _erase_box(
             arr,
             it["box"],
