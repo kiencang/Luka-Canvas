@@ -31,6 +31,8 @@ import fnmatch
 import hashlib
 import platform
 import json
+import math
+import os
 import re
 import shutil
 import statistics
@@ -63,14 +65,19 @@ SUITES: dict[str, dict[str, Any]] = {
     "jis": {"base": BENCH / "jis-acq", "dirs": ["work_690842b"], "tag": "r3"},
     # Main suite since 2026-12-03: complex technical pages only (outlined-vector CAD, dense tables,
     # scans with old OCR layers, rotated chart labels). See dev/BENCHMARKS.md §2.
-    "core": {"tag": "r3", "paths": {
+    # r4 (2026-12-04): NASA re-prepared with v0.6.0 as `nasa-r4` (+ p79: slanted labels, a two-line slanted label),
+    # frozen translations moved onto the vertical/slanted label spans; army08/army11 (scanned parts lists, no rotated
+    # labels) added as negative control pages.
+    "core": {"tag": "r4", "paths": {
         "jis": BENCH / "jis-acq" / "work_690842b",
         "airtac": BENCH / "suite-core" / "airtac",
         "misumi": BENCH / "suite-core" / "misumi",
         "hiwin": BENCH / "suite-core" / "hiwin",
         "mindman": BENCH / "suite-core" / "mindman",
-        "nasa": BENCH / "suite-core" / "nasa",
+        "nasa": BENCH / "suite-core" / "nasa-r4",
         "jhf": BENCH / "suite-core" / "jhf",
+        "army08": BENCH / "suite-core" / "army08",
+        "army11": BENCH / "suite-core" / "army11",
     }},
 }
 
@@ -109,6 +116,11 @@ METRICS: dict[str, tuple[str | None, float]] = {
     "required_uncovered": ("down", 0),
     "remap_lost": ("down", 0),
     "remap_changed": ("down", 0),
+    "rotated_spans": (None, 0),
+    "extra_spans": (None, 0),
+    "erase_residue": ("down", 0),
+    "erase_residue_px": (None, 0),
+    "erase_damage": ("down", 0),
 }
 
 # wall-clock seconds per suite dir (metrics.json "timing"); noisy, so compare flags only big slowdowns
@@ -116,7 +128,8 @@ TIMING = ("prepare_s", "render_s", "build_pdf_s")
 SLOW_RATIO, SLOW_MIN_S = 1.5, 5.0
 
 # metrics computed from spans only: valid in `run --prepare` too
-PREPARE_METRICS = {"spans", "rule_crossing_spans", "pipe_spans", "noise_spans", "ocr_conf", "required", "required_unspanned"}
+PREPARE_METRICS = {"spans", "rule_crossing_spans", "pipe_spans", "noise_spans", "ocr_conf", "required", "required_unspanned",
+                   "rotated_spans", "extra_spans"}
 
 WARN_TYPE = re.compile(r"\((OVERFLOW|TINY_FONT|BOX_COLLISION|OUT_OF_BOUNDS)\)")
 HINT_COUNT = re.compile(r"\(UNTRANSLATED_HINT\): (\d+) source span")
@@ -152,6 +165,7 @@ def _run_cli(src: Path, *args: str, allow_fail: bool = False, timing: dict[str, 
     proc = subprocess.run(
         [sys.executable, str(src / "cli.py"), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        env={**os.environ, "LUKA_BENCH_ERASED": "1"},  # the renderer also writes the erased page (_erase_metrics)
     )
     if proc.returncode != 0 and not allow_fail:
         raise RuntimeError(f"cli {' '.join(args[:2])} failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
@@ -340,11 +354,26 @@ def _prepare_metrics(wd: Path, page: int, src_wd: Path) -> dict[str, Any]:
         "noise_spans": sum(1 for s in spans if is_noise_span(s)),
         "ocr_conf": round(statistics.mean(confs), 2) if confs else 0.0,
     }
+    # rotated or slanted spans: on a page without such labels (negative control pages) every one is a false find
+    row["rotated_spans"] = sum(1 for s in spans if (s.get("style") or {}).get("rotate") or s.get("rbox"))
     regions = _required(src_wd, page)
     if regions is not None:
         row["required"] = len(regions)
         row["required_unspanned"] = _required_unspanned(spans, regions)
+        row["extra_spans"] = _extra_spans(spans, regions, is_noise_span)
     return row
+
+
+def _extra_spans(spans: list[dict[str, Any]], regions: list[dict[str, Any]], is_noise: Any) -> int:
+    """Precision proxy: word-like spans (a run of >= 3 letters, not OCR noise) that touch no required region. Codes,
+    logos and part numbers land here too, so it is report-only; a jump means prepare started reading new things."""
+    n = 0
+    for s in spans:
+        if is_noise(s) or not re.search(r"[A-Za-z]{3}", s["text"]):
+            continue
+        if not any(_overlap(s["box"], r["box"]) > 0 for r in regions):
+            n += 1
+    return n
 
 
 def _typography(wd: Path, page: int) -> dict[str, Any]:
@@ -398,6 +427,119 @@ def _outside_changed(wd: Path, page: int) -> int:
     return int(changed.sum())
 
 
+def _poly_mask(shape: tuple[int, int], rbox: list[float], rotate: float) -> np.ndarray:
+    """Pixels inside a slanted label's rectangle (rbox = centre, length along the slant, thickness across)."""
+    from PIL import ImageDraw  # noqa: PLC0415
+
+    cx, cy, length, thick = rbox
+    ang = math.radians((rotate + 90) % 180 - 90)
+    ux, uy = math.cos(ang), -math.sin(ang)  # along the baseline (image y down)
+    nx, ny = -uy, ux
+    pts = [(cx + sx * length / 2 * ux + sy * thick / 2 * nx, cy + sx * length / 2 * uy + sy * thick / 2 * ny)
+           for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    img = Image.new("L", (shape[1], shape[0]), 0)
+    ImageDraw.Draw(img).polygon(pts, fill=1)
+    return np.asarray(img, dtype=bool)
+
+
+def _lum(rgb: list[int] | tuple[int, ...]) -> float:
+    return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+
+
+def _erase_metrics(wd: Path, page: int, detail: list[tuple[str, str, float]] | None = None) -> dict[str, int]:
+    """English left behind by the erase, measured on the page as erased before any Vietnamese is drawn (the renderer
+    writes it when LUKA_BENCH_ERASED is set; engines older than the metric write nothing and get no value).
+
+    * erase_residue / erase_residue_px: ink blobs of text colour lying wholly inside an item's source spans (inside
+      the slanted rectangle for a slanted label) that were ink in the source too. Rules, grid lines and curves that
+      run through the label reach outside the spans and are not counted. An item counts when its blobs hold >= 25 px.
+    * erase_damage: items whose erase changed >= 4% of their box away from the source glyphs: a flat patch over stipple
+      or scan grain, or drawing lines eaten by the erase. A clean erase only touches the letters.
+    """
+    from scipy import ndimage  # noqa: PLC0415
+
+    tag = f"page_{page:04d}"
+    f_img, f_js = wd / "rendered" / f"{tag}_erased.png", wd / "rendered" / f"{tag}_erased.json"
+    if not (f_img.is_file() and f_js.is_file()):
+        return {}
+    orig = np.asarray(Image.open(wd / "pages" / f"{tag}.png").convert("L"), dtype=np.float32)
+    er = np.asarray(Image.open(f_img).convert("L"), dtype=np.float32)
+    if orig.shape != er.shape:
+        return {}
+    h, w = er.shape
+    items = json.loads(f_js.read_text(encoding="utf-8"))["items"]
+    residue_items = residue_px = damaged = 0
+    for it in items:
+        bg, fg = _lum(it["bg_rgb"]), _lum(it["fg_rgb"])
+        if abs(bg - fg) < 40:
+            continue
+        thr = (bg + fg) / 2
+        slanted = bool(it.get("rbox"))
+        if slanted:
+            # the text line of each source span: its rbox is two glyph sizes thick, the letters fill the middle; chart
+            # curves and dashes alongside the label stay out
+            region = np.zeros((h, w), dtype=bool)
+            for rb in [r for r in it.get("src_rboxes") or [] if r] or [it["rbox"]]:
+                region |= _poly_mask((h, w), [rb[0], rb[1], rb[2], 0.55 * rb[3]], it["rotate"])
+        else:
+            region = np.zeros((h, w), dtype=bool)
+            for x1, y1, x2, y2 in it["src_boxes"]:
+                region[max(0, y1 - 2):min(h, y2 + 2), max(0, x1 - 2):min(w, x2 + 2)] = True
+        if not region.any():
+            continue
+        ys, xs = np.nonzero(region)
+        pad = 60
+        y0, y1, x0, x1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1), max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+        reg = region[y0:y1, x0:x1]
+        e, o = er[y0:y1, x0:x1], orig[y0:y1, x0:x1]
+        ink_e = e < thr if fg < bg else e > thr
+        ink_o = o < thr if fg < bg else o > thr
+        # cut rules and grid lines that run out of the label (a leftover letter fused to one still counts); not on a
+        # slanted label, where a chart curve crossing the text line would be cut into "letters"
+        for st in () if slanted else (np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]]), np.array([[0, 1, 0], [0, 1, 0], [0, 1, 0]])):
+            runs, nr = ndimage.label(ink_e, structure=st)
+            if nr:
+                out_run = ndimage.sum(~reg, runs, np.arange(1, nr + 1)) > 0
+                long_run = ndimage.sum(np.ones_like(runs), runs, np.arange(1, nr + 1)) >= 40
+                ink_e = ink_e & ~np.isin(runs, np.nonzero(out_run & long_run)[0] + 1)
+        lab, n = ndimage.label(ink_e, structure=np.ones((3, 3)))
+        if n:
+            idx = np.arange(1, n + 1)
+            size = ndimage.sum(np.ones_like(lab), lab, idx)
+            inside = ndimage.sum(reg, lab, idx)
+            was_ink = ndimage.sum(ink_o, lab, idx)
+            keep = (inside == size) & (was_ink >= 0.5 * size) & (size >= 4)
+            px = int(size[keep].sum())
+            residue_px += px
+            residue_items += px >= 25
+            if detail is not None and px >= 25:
+                detail.append((it["id"], "residue_px", px))
+        # erase damage: pixels changed away from (> 3 px off) the item's source glyphs, inside its box (inside the
+        # whole slanted rectangle for a slanted label). A clean erase only touches the letters; a flat fill over
+        # stipple or scan grain, or an erase that eats drawing lines or the dashes of a chart curve, does not.
+        if slanted:  # only outside the text lines: inside them the erase refills scan grain around faint letter rims
+            area = _poly_mask((h, w), it["rbox"], it["rotate"])[y0:y1, x0:x1]
+            glyphs = reg
+        else:
+            bx1, by1, bx2, by2 = (int(v) for v in it["box"])
+            area = np.zeros_like(reg)
+            area[max(0, by1 - y0):max(0, by2 - y0), max(0, bx1 - x0):max(0, bx2 - x0)] = True
+            glyphs = ink_o & area
+            lab_b, nb = ndimage.label(glyphs, structure=np.ones((3, 3)))
+            if nb:  # glyph strokes, not stipple dots or scan specks (<= 16 px)
+                sz = ndimage.sum(np.ones_like(lab_b), lab_b, np.arange(1, nb + 1))
+                glyphs = np.isin(lab_b, np.nonzero(sz > 16)[0] + 1)
+        if area.sum() < 1500:
+            continue
+        off = (np.abs(e - o) > 25) & area & ~ndimage.binary_dilation(glyphs, iterations=3)
+        frac = float(off.sum()) / float(area.sum())
+        if (not slanted and frac >= 0.04) or (slanted and off.sum() >= 500):
+            damaged += 1
+            if detail is not None:
+                detail.append((it["id"], "damage", round(frac, 3)))
+    return {"erase_residue": int(residue_items), "erase_residue_px": int(residue_px), "erase_damage": int(damaged)}
+
+
 def _pdf_metrics(pdf: Path) -> dict[str, list[int]]:
     import pymupdf  # noqa: PLC0415
 
@@ -441,7 +583,7 @@ def _check(exp: dict[str, Any], wd: Path, page: int, row: dict[str, Any]) -> tup
             return ok, f"span {exp['text']!r} {'found' if ok else 'missing'}"
         bad = [s["text"] for s in spans if re.search(exp["regex"], s["text"])]
         return not bad, f"{len(bad)} span(s) match {exp['regex']!r}" + (f": {bad[:3]}" if bad else "")
-    if kind == "item_min_size":
+    if kind in ("item_min_size", "item_style"):
         lay = json.loads((wd / "rendered" / f"{tag}_layout.json").read_text(encoding="utf-8"))
         px, py = exp["near"]
         cands = [r for r in lay["translated"] if r["text"] == exp["text"]]
@@ -452,16 +594,42 @@ def _check(exp: dict[str, Any], wd: Path, page: int, row: dict[str, Any]) -> tup
         gap = max(0, x1 - px, px - x2) + max(0, y1 - py, py - y2)
         if gap > 40:  # the same text elsewhere on the page does not count
             return False, f"no {exp['text']!r} item within 40 px of {exp['near']} (nearest is {gap:.0f} px away)"
-        ok = best["size_px"] >= exp["min"]
-        return ok, f"{exp['text']!r} drawn at {best['size_px']}px (min {exp['min']})"
+        if kind == "item_min_size":
+            ok = best["size_px"] >= exp["min"]
+            return ok, f"{exp['text']!r} drawn at {best['size_px']}px (min {exp['min']})"
+        return _style_ok(exp, best)
     if kind == "max_metric":
-        val = row.get(exp["metric"], 0)
+        if exp["metric"] not in row:  # e.g. an engine older than the metric: not measured is not a pass
+            return False, f"{exp['metric']} not measured"
+        val = row[exp["metric"]]
         return val <= exp["max"], f"{exp['metric']}={val} (max {exp['max']})"
     return False, f"unknown check {kind!r}"
 
 
+def _style_ok(exp: dict[str, Any], rec: dict[str, Any]) -> tuple[bool, str]:
+    """item_style: the drawn item matches the source look. Optional keys: rotate (CCW degrees, +-3), size [min, max],
+    bold (true/false), lines (number of drawn lines)."""
+    bad, got = [], []
+    if "rotate" in exp:
+        d = abs((rec.get("rotate", 0) - exp["rotate"] + 180) % 360 - 180)
+        got.append(f"rotate {rec.get('rotate', 0)}")
+        if d > 3:
+            bad.append(f"rotate {rec.get('rotate', 0)} != {exp['rotate']}")
+    if "size" in exp:
+        lo, hi = exp["size"]
+        got.append(f"{rec['size_px']}px")
+        if not lo <= rec["size_px"] <= hi:
+            bad.append(f"size {rec['size_px']} not in [{lo}, {hi}]")
+    for key in ("bold", "lines"):
+        if key in exp:
+            got.append(f"{key} {rec.get(key)}")
+            if rec.get(key) != exp[key]:
+                bad.append(f"{key} {rec.get(key)} != {exp[key]}")
+    return not bad, f"{exp['text']!r}: " + ("; ".join(bad) if bad else ", ".join(got))
+
+
 def _is_render_check(exp: dict[str, Any]) -> bool:
-    if exp["check"] == "item_min_size":
+    if exp["check"] in ("item_min_size", "item_style"):
         return True
     return exp["check"] == "max_metric" and exp["metric"] not in PREPARE_METRICS
 
@@ -601,6 +769,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 for k in ("OVERFLOW", "TINY_FONT", "BOX_COLLISION", "OUT_OF_BOUNDS", "errors", "untranslated_spans"):
                     row[k] = warns.get(p, Counter()).get(k, 0)
                 row["outside_changed_px"] = _outside_changed(wd, p)
+                row.update(_erase_metrics(wd, p))
                 for k, vals in pdfm.items():  # the exported PDF holds every source page, in source order
                     row[k] = vals[p - 1] if p - 1 < len(vals) else -1
                 pages[f"{dname}/p{p}"] = row
@@ -735,7 +904,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
              "| Metric | A | B | Verdict |", "| :-- | --: | --: | :-- |"]
     worse_total = 0
     for k in METRICS:
-        if k in xa["totals"] or k in xb["totals"]:
+        if k in xa["totals"] and k in xb["totals"]:  # a metric newer than one run is not compared
             a, b = xa["totals"].get(k, 0), xb["totals"].get(k, 0)
             v = _verdict(k, a, b)
             worse_total += v == "WORSE"
@@ -746,6 +915,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
     for key in sorted(set(xa["pages"]) | set(xb["pages"])):
         ra, rb = xa["pages"].get(key, {}), xb["pages"].get(key, {})
         for k in METRICS:
+            if ra and rb and (k in ra) != (k in rb):
+                continue  # a metric newer than one of the runs
             a, b = ra.get(k, 0), rb.get(k, 0)
             if a != b:
                 v = _verdict(k, a, b)

@@ -127,6 +127,30 @@ class TestErase(unittest.TestCase):
         self.assertGreater((gray_after[CENTER[1], 150:1250] < 128).mean(), 0.97)
 
 
+    @unittest.skipUnless(FONT.is_file(), "bundled font not available")
+    def test_dashes_of_a_chart_curve_inside_the_rectangle_stay(self) -> None:
+        page = _slanted_page(grid=False)
+        (cx, cy, length, thick, ang), = find_slanted_chains(np.asarray(page))
+        letters = np.asarray(page) < 128
+        rad = math.radians(ang)
+        ux, uy, nx, ny = math.cos(rad), -math.sin(rad), math.sin(rad), math.cos(rad)
+        off = -0.42 * thick  # a dashed curve running along the label, above its letters but inside the rectangle
+        d = ImageDraw.Draw(page)
+        for k in range(-5, 6):
+            a, b = 40 * k - 12, 40 * k + 12
+            d.line([(cx + a * ux + off * nx, cy + a * uy + off * ny), (cx + b * ux + off * nx, cy + b * uy + off * ny)],
+                   fill=0, width=3)
+        orig = np.asarray(page.convert("RGB")).copy()
+        dash_px = [(int(round(cx + 40 * k * ux + off * nx)), int(round(cy + 40 * k * uy + off * ny))) for k in range(-5, 6)]
+        self.assertTrue(all(orig[y, x].mean() < 128 for x, y in dash_px))
+        arr = orig.copy()
+        erase_slanted_glyphs(arr, orig, [cx, cy, length, thick], ang, slant_colors(orig, [cx, cy, length, thick], ang)[0])
+        kept = sum(arr[y, x].mean() < 128 for x, y in dash_px)
+        self.assertGreaterEqual(kept, 10)
+        # the letters themselves are gone
+        self.assertLess((arr[letters].mean(axis=1) < 128).mean(), 0.05)
+
+
 @unittest.skipIf(_tesseract() is None or not FONT.is_file(), "portable Tesseract or bundled font not available")
 class TestSlantedOcr(unittest.TestCase):
     def test_label_read_upright_with_its_rotation(self) -> None:

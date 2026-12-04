@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import unicodedata
@@ -1433,6 +1434,17 @@ def render_page(
             clip_bounds=it["clip_bounds"],
         )
 
+    # Benchmark only (dev/bench.py sets LUKA_BENCH_ERASED): keep the page as erased, before any Vietnamese is drawn,
+    # with each item's source span boxes, so English left behind by the erase can be measured.
+    if os.environ.get("LUKA_BENCH_ERASED"):
+        Image.fromarray(arr).save(str(rendered_dir / f"{tag}_erased.png"))
+        (rendered_dir / f"{tag}_erased.json").write_text(json.dumps({"items": [
+            {"id": it["id"], "mode": it["eff_mode"], "rbox": it["rbox"], "rotate": it["rotate"],
+             "box": list(it["box"]), "bg_rgb": list(it["bg_rgb"]), "fg_rgb": list(it["fg_rgb"]),
+             "src_boxes": [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id],
+             "src_rboxes": [spans_by_id[sid].get("rbox") for sid in it["span_ids"] if sid in spans_by_id]}
+            for it in prepared_draw]}), encoding="utf-8")
+
     # Step 4a (Pass 1): Fit typography per item using real FreeType ink bounds & NotoSans metrics
     fitted_items: list[dict[str, Any]] = []
     for it in prepared_draw:
@@ -1708,6 +1720,8 @@ def render_page(
             "text": it["text"],
             "font_family": fam,
             "size_px": chosen_sz,
+            "bold": bool(it["bold"]),
+            "lines": len([ln for ln in lines if ln.strip()]),
             **({"hscale": round(it["hscale"], 3)} if it["hscale"] < 1.0 else {}),
             "rotate": rot,
             **({"rbox": it["rbox"]} if it["rbox"] is not None else {}),

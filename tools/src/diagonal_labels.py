@@ -32,6 +32,7 @@ MAX_STRAIGHTNESS = 0.35  # spread across the line, in glyph sizes
 MIN_WORD_CONF = 60.0
 MIN_LINE_CONF = 80.0
 SLANT_STROKE_BIAS_PX = 0.4
+DASH_ACROSS, DASH_ALONG = 0.35, 0.7  # a chart dash inside a label's rectangle, in cap heights: kept, not erased
 _WORD = re.compile(r"[A-Za-z]{3,}")
 _VOWEL = re.compile(r"[AEIOUYaeiouy]")
 
@@ -431,6 +432,7 @@ def erase_slanted_glyphs(
     bounds = np.flatnonzero(np.diff(ids)) + 1
     axis_lines = (_run_lengths(ink, 1) >= limit) | (_run_lengths(ink, 0) >= limit)
     keep_lines = _grow(axis_lines, 1)
+    cands: list[tuple[np.ndarray, np.ndarray]] = []
     for cy, cx in zip(np.split(ys, bounds), np.split(xs, bounds), strict=True):
         if max(cy.max() - cy.min(), cx.max() - cx.min()) + 1 > limit:
             # a stroke of the chart. A grid line the label crosses also holds the letters that touch it:
@@ -443,7 +445,17 @@ def erase_slanted_glyphs(
             continue
         if inside[cy, cx].mean() < 0.5:
             continue  # ink of a neighbour poking into the rectangle
-        erase[cy, cx] = True
+        cands.append((cy, cx))
+    if cands:
+        # a dash of a dashed chart curve running along the label is glyph-sized too, but flat: long along the
+        # slant and thin across it, where every letter spans about the cap height (a hyphen is short)
+        ux, uy = math.cos(math.radians(angle)), -math.sin(math.radians(angle))
+        ext = [(float(np.ptp(cx * ux + cy * uy)) + 1, float(np.ptp(cy * ux - cx * uy)) + 1) for cy, cx in cands]
+        cap = float(np.median([e[1] for e in ext]))
+        for (cy, cx), (along, across) in zip(cands, ext, strict=True):
+            if across <= DASH_ACROSS * cap and along >= DASH_ALONG * cap:
+                continue
+            erase[cy, cx] = True
     grown = _grow(erase, 2)
     grown &= (inside | erase) & ~(axis_lines & ~erase)
     # refill with the scan's own paper grain (pixels of the rectangle away from any ink) rather than one flat

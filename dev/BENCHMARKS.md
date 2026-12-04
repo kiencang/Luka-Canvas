@@ -8,7 +8,8 @@ Công cụ duy nhất là **`dev\bench.py`** (`run` và `compare`). Nguyên tắ
 
 ```text
 no-upload-dev\bench\                 # cục bộ, bị gitignore, giữ lâu dài (không dùng work\ hay output\)
-  suite-core\<tài liệu>\             # dữ liệu vào bộ core (trừ JIS): prepare bằng 690842b + translations\ (đóng băng)
+  suite-core\<tài liệu>\             # dữ liệu vào bộ core (trừ JIS): prepare bằng 690842b + translations\ (đóng băng);
+                                     # nasa-r4 prepare bằng v0.6.0 (mốc r4), army08/army11 chép từ suite-multi\t08, t11
   suite-multi\t01..t11, t06b         # dữ liệu vào bộ native (t01 t02 t04 t05 t07 t09) và bộ multi cũ (đóng băng)
   jis-acq\JIS-Cylinder-ACQ-Series-test.pdf
   jis-acq\work_690842b\              # dữ liệu vào JIS của bộ core và bộ jis (đóng băng, prepare bằng 690842b)
@@ -23,7 +24,7 @@ dev\benchmarks\legacy\               # số liệu của bộ đo cũ
 dev\bench_expectations.json          # các kiểm tra đạt/không đạt (lỗi đã sửa không được quay lại)
 ```
 
-`run` tự quyết định chỗ ghi: mã **đã commit và sạch** (`tools\src` không có thay đổi) mà không đặt `--label` → `results\<bộ>[-<tag>]_<commit>\`; mọi trường hợp khác → `scratch\`. `tag` là phiên bản dữ liệu của bộ (dữ liệu vào + đáp án, khai báo trong `SUITES`), hiện là `core-r2` và `jis-r2`. Kết quả chính thức **không bao giờ bị ghi đè**.
+`run` tự quyết định chỗ ghi: mã **đã commit và sạch** (`tools\src` không có thay đổi) mà không đặt `--label` → `results\<bộ>[-<tag>]_<commit>\`; mọi trường hợp khác → `scratch\`. `tag` là phiên bản dữ liệu của bộ (dữ liệu vào + đáp án, khai báo trong `SUITES`), hiện là `core-r4` và `jis-r3`. Kết quả chính thức **không bao giờ bị ghi đè**.
 
 ## 2. Các bộ dữ liệu
 
@@ -31,7 +32,7 @@ dev\bench_expectations.json          # các kiểm tra đạt/không đạt (l�
 
 | Bộ | Tài liệu | Thư mục đo |
 | :-- | :-- | :-- |
-| `core` | 23 trang khó, dịch **đầy đủ mọi chữ cần dịch** (xem bảng dưới) | `jis-acq\work_690842b` + `suite-core\{airtac,misumi,hiwin,mindman,nasa,jhf}` |
+| `core` | 24 trang khó, dịch **đầy đủ mọi chữ cần dịch**, cộng 6 trang đối chứng (xem bảng dưới) | `jis-acq\work_690842b` + `suite-core\{airtac,misumi,hiwin,mindman,nasa-r4,jhf,army08,army11}` |
 | `native` | 14 trang PDF chữ gốc, bản dịch phủ gần hết trang: t01 Festo (3, 8, 10), t02 AutomationDirect T1H (5, 9, 13), t04 Omron G5 (6, 10, 13), t05 SureServo (4, 15), t07 Infineon (4, 10), t09 Bucher HDS06 (17) | `suite-multi\t01 t02 t04 t05 t07 t09` |
 | `jis` | 14 trang JIS của `core`, để chạy nhanh khi sửa riêng phần OCR/CAD | `jis-acq\work_690842b` |
 
@@ -44,12 +45,13 @@ Các trang của `core` và lý do chọn (tiêu chí: bản vẽ CAD dày, bả
 | `misumi` | 2 | Chữ gốc, 998 vùng chữ | Trang đôi cực dày: bảng giá, bảng mã nhiều tầng, chữ 12–15px, ô bị gộp trong lớp chữ gốc (`Nominal Thread Dia. Threaded`), ký hiệu font biểu tượng dính vào chữ |
 | `hiwin` | 15 | Chữ gốc | Bảng kích thước tiêu đề 4 tầng, chỉ số dưới (H₁, K₂) bị tách |
 | `mindman` | 1 | Chữ gốc | Bản vẽ CAD kỹ thuật, khung tên ô hẹp |
-| `nasa` | 23, 54 | Scan có lớp OCR cũ | p23: chú thích ảnh chụp; p54: biểu đồ có nhãn trục xoay 90°, nhãn vùng trên nền chấm, 3 nhãn chéo ~40° (đọc được từ b8ebc29), lớp OCR cũ toàn rác |
+| `nasa` | 23, 54, 79 | Scan có lớp OCR cũ | p23: chú thích ảnh chụp; p54: biểu đồ có nhãn trục xoay 90°, nhãn vùng trên nền chấm và dải gạch chéo, 3 nhãn chéo ~40°, lớp OCR cũ toàn rác; p79 (từ `r4`): nhãn chéo 75° sát đường cong, nhãn chéo hai dòng sát đường nét đứt, nhãn trục dọc hai dòng, đoạn văn hai cột. Từ `r4` nhãn dọc và nhãn chéo dịch bằng `span_ids` của vùng chữ prepare v0.6.0 tìm ra, nên bench kiểm tra được đường vẽ nhãn xoay |
+| `army08`, `army11` | 08: 1, 29, 33; 11: 99, 344, 393 | Scan danh mục phụ tùng quân đội | **Trang đối chứng** (từ `r4`): không có nhãn dọc hay chéo, nên mọi vùng chữ xoay prepare tìm ra là dương tính giả (`rotated_spans` phải bằng 0). Bản dịch có sẵn cho 08 p1, p33 và 11 p344 |
 | `jhf` | 9, 42 | Chữ gốc, nhãn CAD là đường cong vector | p42: ~18 nhãn CAD không có trong lớp chữ, phải lấy bằng `OcrRegion` rồi khai báo `box` |
 
 Đặc điểm cần nhớ khi đọc số:
 - Bản dịch `core` đã phủ hết chữ cần dịch, nên `untranslated_spans` chỉ còn logo, đơn vị (`inch`, `[inch]`) và chữ trên ảnh icon. Chỉ số này tăng là có lỗi thật.
-- `manual_boxes` của `core` cao vì nhiều nhãn không có trong lớp chữ (JHF p42, NASA p54, ô gộp). Công cụ tự nhận ra được các nhãn này thì chỉ số giảm; đó là một hướng cải tiến đo được.
+- `manual_boxes` của `core` cao vì nhiều nhãn không có trong lớp chữ (JHF p42, ô gộp). Công cụ tự nhận ra được các nhãn này thì chỉ số giảm; đó là một hướng cải tiến đo được.
 - Ảnh render của `core` có những chỗ chưa đẹp do chính công cụ (nhãn khung tên Mindman bị nén, nền chấm NASA p54 bị tô phẳng, dải nền tiêu đề JHF tràn xuống dưới). Đó là mục tiêu cải tiến, không sửa bằng tay trong bản dịch.
 
 ## 3. Chỉ số
@@ -75,6 +77,10 @@ Mỗi trang được đo 4 tầng. "Hướng": ↓ thấp hơn là tốt, ↑ ca
 | prepare | `required` | số vùng trong đáp án | – | |
 | prepare | `required_unspanned` | vùng đáp án mà các vùng chữ nằm trong nó (hoặc vùng chữ chứa nó, từ `r3`) **không đọc ra được** ≥70% số từ (chấp nhận lỗi OCR nhẹ, từ dính liền): prepare bỏ sót hoặc ra chữ rác. Ô bị gộp vẫn đọc được chữ nên đo bằng `rule_crossing_spans` | ↓ | 0 |
 | render | `required_uncovered` | vùng đáp án bị các khung đã dịch phủ **dưới 50%**: chữ tiếng Anh còn nguyên trên ảnh | ↓ | 0 |
+| prepare | `rotated_spans` | vùng chữ xoay hoặc chéo (`rot90`, `rbox`). Trên trang đối chứng phải bằng 0 | – | |
+| prepare | `extra_spans` | vùng chữ có từ (≥3 chữ cái liền, không phải nhiễu) không chạm vùng đáp án nào: chỉ số **độ chính xác** gần đúng. Mã, logo, số hiệu cũng nằm ở đây nên chỉ để tham khảo; tăng vọt là prepare bắt đầu đọc thứ mới, cần xem | – | |
+| render | `erase_residue` | mục còn **mực chữ Anh sau khi xóa** (≥25 px): khối mực màu chữ nằm trọn trong vùng chữ gốc của mục (với nhãn chéo: trong dòng chữ của từng vùng chữ gốc), trước đó cũng là mực. Đường kẻ, lưới chạy ra ngoài nhãn không tính. `erase_residue_px` là tổng số điểm ảnh, để tham khảo | ↓ | 0 |
+| render | `erase_damage` | mục mà bước xóa **đổi điểm ảnh ngoài nét chữ gốc**: ≥4% khung (mảng tô phẳng trên nền chấm, hạt scan hay dải gạch; xóa mất nét bản vẽ), hoặc với nhãn chéo ≥500 px ngoài các dòng chữ (xóa nhầm nét đứt, đường cong) | ↓ | 0 |
 | e2e | `remap_lost` | (chỉ `--e2e`) mục đóng băng không còn vùng chữ mới nào để gắn vào: bị bỏ, chữ Anh ở đó còn nguyên | ↓ | 0 |
 | e2e | `remap_changed` | (chỉ `--e2e`) mục mà vùng chữ mới đọc ra khác chữ cũ (tỉ lệ < 0.8): prepare đã tách, gộp hoặc đọc lại chữ đó | ↓ | 0 |
 | công sức | `manual_boxes` | mục dùng `box` không có `span_ids` (người dịch phải tự vẽ khung) | ↓ | 0 |
@@ -84,7 +90,7 @@ Giới hạn đã biết của các chỉ số:
 - `rule_crossing_spans` trên PDF chữ gốc (native) có báo nhầm, ví dụ chữ kích thước trên bản vẽ đè lên đường gióng; trên trang OCR thì gần như toàn là lỗi thật.
 - `shrunk` và `cohort_spread` chỉ tính mục có `span_ids`. Đổi một mục từ `box` sang `span_ids` có thể làm chúng nhích lên dù trang đẹp hơn.
 - Cảnh báo do chính công cụ phát ra: khi sửa ngưỡng cảnh báo thì chỉ số đổi mà chất lượng không đổi. Ghi rõ điều đó trong ghi chú khi gặp.
-- Chưa đo được mực chữ Anh còn sót bên trong khung đã xóa (khó tách khỏi chữ Việt vẽ đè); phần này vẫn dựa vào ảnh ghép.
+- `erase_residue` và `erase_damage` đo trên ảnh **sau bước xóa, trước khi vẽ chữ Việt**: renderer ghi thêm `rendered\page_XXXX_erased.png/.json` khi bench đặt biến môi trường `LUKA_BENCH_ERASED` (bản dịch thật không ghi). Mã cũ hơn chỉ số không ghi tệp này nên không có giá trị; `compare` bỏ qua chỉ số chỉ có ở một bên. Giới hạn: mực sót dính liền một đường kẻ chạy ra ngoài nhãn chỉ được đếm phần không thẳng hàng với đường kẻ; trên nhãn chéo, chữ dính vào đường cong không được đếm.
 - `untranslated_spans` chỉ đếm vùng chữ **mà công cụ tìm thấy**; chữ bị bỏ sót hoàn toàn chỉ lộ ra ở `required_unspanned` và `required_uncovered`.
 - Bản dịch đóng băng nên `required_uncovered` chỉ đổi khi công cụ áp bản dịch khác đi (vd `repeat` khớp được nhiều vùng hơn, hoặc prepare tìm thêm vùng chữ khớp một quy tắc `repeat`), hoặc khi công cụ làm rơi mục.
 - `--e2e`: vùng chữ mà prepare mới tìm thêm thì không có bản dịch đóng băng, nên `untranslated_spans` tăng dù prepare tốt lên. Phần tốt lên đó xem ở `required_unspanned`. Một vùng chữ mới bị gộp qua hai mục chỉ được gắn vào mục có phần chồng lớn hơn (nếu đạt 50% diện tích), mục kia có thể thành `remap_lost`. Đó là tác động thật của việc gộp.
@@ -93,7 +99,7 @@ Giới hạn đã biết của các chỉ số:
 
 ## 4. Kiểm tra đạt/không đạt (`dev\bench_expectations.json`)
 
-Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu; mục phải cách điểm tối đa 40px, cùng chữ ở chỗ khác không tính), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
+Mỗi lỗi đã sửa thành một kiểm tra: `span_exists`, `no_span_regex`, `item_min_size` (chữ + điểm gần + cỡ tối thiểu; mục phải cách điểm tối đa 40px, cùng chữ ở chỗ khác không tính), `item_style` (như `item_min_size`, kèm các khóa tùy chọn `rotate` (độ, lệch tối đa 3), `size` [min, max], `bold`, `lines` = số dòng vẽ ra: giữ đúng dáng chữ gốc của nhãn xoay/chéo), `max_metric`. `page` là một trang (`jis/p4`), một mẫu (`*`, `jis/*`) hoặc danh sách mẫu; với mẫu, kiểm tra phải đúng trên mọi trang khớp. Trường `note` ghi lỗi gốc và commit sửa. `compare` đánh dấu **REGRESSED** khi một kiểm tra từng đạt nay hỏng.
 
 Chế độ `run` (chỉ render) đọc vùng chữ đóng băng, nên bỏ qua `max_metric` theo chỉ số prepare (`required_unspanned`, `rule_crossing_spans`...); `--prepare` bỏ qua các kiểm tra render; `--e2e` chấm tất cả. Trường `modes` (vd `["e2e"]`) giới hạn một kiểm tra vào các chế độ đó, cho kiểm tra render chỉ đúng khi prepare mới tìm ra vùng chữ.
 

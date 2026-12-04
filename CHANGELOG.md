@@ -2,6 +2,15 @@
 
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
+## [Unreleased]
+### Fixed
+- **Xóa nhãn chéo không còn xóa nét đứt của đường cong biểu đồ:** ở NASA p79, nét đứt chạy sát nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` nằm trong dải xóa và có cỡ như một ký tự, nên bị xóa mất một đoạn dài. Nay nét dẹt (dài theo hướng nhãn, mỏng theo chiều ngang nhãn so với chiều cao chữ) được giữ lại; chữ, kể cả dấu gạch nối, vẫn bị xóa. Phát hiện nhờ chỉ số `erase_damage` mới của benchmark.
+
+### Added (benchmark, chỉ dành cho phát triển)
+- Chỉ số `erase_residue` (mực chữ Anh còn sót sau khi xóa) và `erase_damage` (bước xóa đổi điểm ảnh ngoài nét chữ: mảng tô phẳng trên nền chấm, xóa nhầm nét bản vẽ), đo trên ảnh sau bước xóa mà renderer ghi khi đặt `LUKA_BENCH_ERASED`.
+- Kiểm tra `item_style` (góc xoay, cỡ chữ, đậm, số dòng của mục đã vẽ); `layout.json` ghi thêm `bold` và `lines` cho từng mục.
+- Mốc dữ liệu `core-r4`: NASA thêm p79 và dịch nhãn dọc/chéo bằng `span_ids`; 6 trang scan quân đội làm trang đối chứng (`rotated_spans` phải bằng 0); chỉ số tham khảo `extra_spans` cho độ chính xác của prepare.
+
 ## [0.6.0] - 2026-12-03
 ### Added
 - **Dịch được nhãn chéo trên biểu đồ scan:** trước đây prepare chỉ đọc chữ ngang và chữ xoay 90°/270°, nên nhãn vùng nằm nghiêng theo đường cong biểu đồ (`FAVORABLE LUBRICATION` nghiêng ~40° ở NASA p54, `OSCILLATING BEARING LIFE` nghiêng 75° và nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` ở NASA p79) bị giữ nguyên tiếng Anh.
