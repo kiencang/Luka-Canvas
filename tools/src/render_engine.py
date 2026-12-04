@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 from diagonal_labels import erase_slanted_glyphs, rbox_polygon, slant_colors
 from layout_barriers import cell_has_diagonal_divider, detect_table_cells_around, safe_expand_box
 from repeat_rules import expand_repeat_rules, merge_rules, split_embedded_labels
-from span_quality import searchable_untouched, untranslated_hints
+from span_quality import is_noise_span, searchable_untouched, untranslated_hints
 from texture_erase import erase_glyphs_textured, textured_background
 
 
@@ -308,7 +308,10 @@ def _sample_ring_and_mode(
     if fg_rgb is None:
         lum = patch.mean(axis=1)
         if bg_lum >= 128.0:
-            sel = patch[lum <= float(np.percentile(lum, 12))]
+            # the stroke cores: the darkest eighth of the box also holds the strokes' anti-aliased rims
+            lo = float(np.percentile(lum, 1))
+            cut = max(float(np.percentile(lum, 4)), lo + 0.2 * (bg_lum - lo))
+            sel = patch[lum <= min(float(np.percentile(lum, 12)), cut)]
             fg_rgb = tuple(int(round(v)) for v in np.median(sel, axis=0)) if len(sel) else (17, 17, 17)
             if max(fg_rgb) < 55 and max(fg_rgb) - min(fg_rgb) < 20:
                 fg_rgb = (17, 17, 17)
@@ -1178,6 +1181,7 @@ def render_page(
         inherited_style: dict[str, Any] = {}
         orig_pitch: float | None = None
         rbox: list[float] | None = None
+        ref_spans: list[dict[str, Any]] = []
         if span_ids:
             missing = [sid for sid in span_ids if sid not in spans_by_id]
             if missing:
@@ -1224,9 +1228,14 @@ def render_page(
             base_box = tuple(int(round(v)) for v in explicit_box)  # type: ignore[assignment]
             # A manual box replaces whatever OCR/native spans it covers: claim them so they are neither treated as
             # untouched barriers nor re-embedded as stale source text in the searchable layer.
-            for sid, sp in spans_by_id.items():
-                if _box_coverage(sp["box"], base_box) >= _BOX_CLAIM_COVERAGE:
-                    claimed_span_ids.add(sid)
+            covered = [sp for sp in spans_by_id.values() if _box_coverage(sp["box"], base_box) >= _BOX_CLAIM_COVERAGE]
+            claimed_span_ids.update(sp["id"] for sp in covered)
+            # (cut to the box: a span OCR ran on into the next cell keeps that cell's text out of the erase)
+            ref_spans = [{**sp, "box": [max(sp["box"][0], base_box[0]), max(sp["box"][1], base_box[1]),
+                                        min(sp["box"][2], base_box[2]), min(sp["box"][3], base_box[3])]}
+                         for sp in covered if not is_noise_span(sp)]
+            # the label's own colour, rather than one sampled from the box (grey where thin strokes meet paper)
+            inherited_style = {k: v for k, v in _inherit_group_style(ref_spans).items() if k == "color"}
         else:
             errors.append(f"ERROR: page {page_no} item {item_id} (MISSING_BOX): provide span_ids or box")
             continue
@@ -1242,6 +1251,8 @@ def render_page(
             "id": item_id,
             "span_ids": span_ids or [],
             "base_box": base_box,
+            # what the erase works from: the spans the item replaces (a manual box: those it covers, else itself)
+            "src_spans": ref_spans or [{"box": list(base_box), "style": {}}],
             "text": text,
             "bold": raw["bold"] if raw.get("bold") is not None else bool(inherited_style.get("bold", False)),
             "color_str": raw.get("color") if raw.get("color") is not None else inherited_style.get("color", "auto"),
@@ -1399,8 +1410,8 @@ def render_page(
         fill_mode = None
         # Never flat-fill over a picture: if the area outside the item's own source spans holds real ink (figure,
         # photo, CAD strokes), erase only text-coloured strokes instead of painting the whole box.
-        if it["bg_mode"] == "auto" and eff_mode == "solid" and it["span_ids"]:
-            owned = [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id]
+        if it["bg_mode"] == "auto" and eff_mode == "solid":
+            owned = [sp["box"] for sp in it["src_spans"]]
             foreign = _foreign_ink_ratio(orig_arr, final_box, owned, bg_rgb)
             if foreign > _FOREIGN_INK_RATIO:
                 eff_mode = "stroke_mask"
@@ -1413,7 +1424,7 @@ def render_page(
         # On scan grain or a stipple field a fill over the whole box shows as a flat patch and cuts chart curves:
         # erase only the letters there and refill them from the background beside them.
         fill_mode = fill_mode or eff_mode
-        if (it["bg_mode"] == "auto" and eff_mode != "slant" and it["span_ids"]
+        if (it["bg_mode"] == "auto" and eff_mode != "slant"
                 and textured_background(orig_arr, final_box, bg_rgb, fg_rgb)):
             eff_mode = "texture"
 
@@ -1443,11 +1454,14 @@ def render_page(
         # On a drawing (stroke_mask outside table cells), erase letter by letter too: painting every text-coloured
         # pixel of the box cuts the extension, dimension and leader lines running through the label.
         letterwise = it["eff_mode"] == "texture" or (
-            it["eff_mode"] == "stroke_mask" and it.get("bg_mode") == "auto" and it["span_ids"] and not it["in_cell"])
+            it["eff_mode"] == "stroke_mask" and it.get("bg_mode") == "auto" and not it["in_cell"])
         if letterwise:
-            src = [spans_by_id[sid] for sid in it["span_ids"] if sid in spans_by_id]
+            src = it["src_spans"]
             sizes = [int((sp.get("style") or {}).get("size_px") or 0) for sp in src]
-            glyph_px = int(np.median([v for v in sizes if v > 0])) if any(sizes) else 24
+            bx1, by1, bx2, by2 = it["base_box"]
+            lines = it["text"].count("\n") + 1
+            glyph_px = (int(np.median([v for v in sizes if v > 0])) if any(sizes)
+                        else max(10, min(bx2 - bx1, by2 - by1) // lines))
             if erase_glyphs_textured(arr, orig_arr, it["box"], it["bg_rgb"], it["fg_rgb"], glyph_px,
                                      [sp["box"] for sp in src], colour_ink=it["eff_mode"] == "stroke_mask"):
                 continue
@@ -1470,8 +1484,8 @@ def render_page(
         (rendered_dir / f"{tag}_erased.json").write_text(json.dumps({"items": [
             {"id": it["id"], "mode": it["eff_mode"], "rbox": it["rbox"], "rotate": it["rotate"],
              "box": list(it["box"]), "bg_rgb": list(it["bg_rgb"]), "fg_rgb": list(it["fg_rgb"]),
-             "src_boxes": [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id],
-             "src_rboxes": [spans_by_id[sid].get("rbox") for sid in it["span_ids"] if sid in spans_by_id]}
+             "src_boxes": [sp["box"] for sp in it["src_spans"] if "id" in sp],  # (not a bare manual box: no text known)
+             "src_rboxes": [sp.get("rbox") for sp in it["src_spans"] if "id" in sp]}
             for it in prepared_draw]}), encoding="utf-8")
 
     # Step 4a (Pass 1): Fit typography per item using real FreeType ink bounds & NotoSans metrics
@@ -1499,8 +1513,9 @@ def render_page(
                 and not it["in_cell"]
                 and rot == 0
             ):
-                src = [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id]
-                if src and _single_source_row(src):
+                src = [sp["box"] for sp in it["src_spans"]]
+                one_row = _single_source_row(src) if it["span_ids"] or it["src_spans"][0].get("id") else tw >= 3 * th
+                if src and one_row:  # (a manual box with no span in it: a long flat box holds one row)
                     is_multiline = False
         else:
             is_multiline = bool(it["multiline"])

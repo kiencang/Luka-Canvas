@@ -108,9 +108,57 @@ def _angle_from_dir(dx: float, dy: float) -> int:
     return int(round(ang / 90.0) * 90) % 360
 
 
+# Old OCR layers over scans read stipple and line ends as stray marks ("'"'' 'REGION OF"): whole words of such
+# marks at either end of a line, and the marks they leave stuck to the next word, are trimmed off the span so its
+# box covers the real label only.
+_SPECKLE = frozenset("'\"`^:;.,~�")
+_SPECKLE_LEAD = frozenset("'`^:;~�")
+
+
+def _trim_speckle(chars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop stray-mark words at both ends of a line's characters (and marks stuck to the word after them)."""
+    words: list[list[dict[str, Any]]] = []
+    cur: list[dict[str, Any]] = []
+    for c in chars:
+        if c["c"].isspace():
+            if cur:
+                words.append(cur)
+            cur = []
+        else:
+            cur.append(c)
+    if cur:
+        words.append(cur)
+
+    def junk(wd: list[dict[str, Any]]) -> bool:
+        return all(c["c"] in _SPECKLE for c in wd)
+
+    lead = trail = 0
+    while lead < len(words) - 1 and junk(words[lead]):
+        lead += 1
+    while len(words) - trail - 1 > lead and junk(words[len(words) - trail - 1]):
+        trail += 1
+    if not lead and not trail:
+        return chars
+    kept = words[lead:len(words) - trail]
+    if lead:
+        first = kept[0]
+        i = 0
+        while i < len(first) - 1 and first[i]["c"] in _SPECKLE_LEAD:
+            i += 1
+        kept[0] = first[i:]
+    if not any(c["c"].isalnum() for wd in kept for c in wd):
+        return chars
+    out: list[dict[str, Any]] = []
+    for wd in kept:
+        if out:
+            out.append({"c": " ", "bbox": wd[0]["bbox"]})
+        out.extend(wd)
+    return out
+
+
 def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, Any]]:
     """Extract native PDF text lines as spans in pixel coordinates (at target DPI)."""
-    d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+    d = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
     # PyMuPDF reports text geometry in the unrotated page frame, whereas the rendered pixmap honours /Rotate.
     # Map every box (and text direction) into the displayed frame so span boxes line up with the page image.
     page_rotation = int(getattr(page, "rotation", 0) or 0) % 360
@@ -122,17 +170,31 @@ def _extract_native_spans(page: pymupdf.Page, scale: float) -> list[dict[str, An
         for line in blk.get("lines", []):
             dx, dy = line.get("dir", (1.0, 0.0))
             rot = (_angle_from_dir(dx, dy) - page_rotation) % 360
+            for s_ in line.get("spans", []):
+                s_["text"] = "".join(c["c"] for c in s_.get("chars", []))
             parts = [s for s in line.get("spans", []) if (s.get("text") or "").strip()]
             if not parts:
                 continue
+            chars: list[dict[str, Any]] = []
+            for s_ in parts:
+                if chars:
+                    chars.append({"c": " ", "bbox": s_["bbox"]})
+                chars.extend({"c": _CTRL_CHARS.sub(" ", c["c"]) or " ", "bbox": c["bbox"]} for c in s_["chars"])
+            trimmed = _trim_speckle(chars) if dx > 0.99 else chars  # along x only for upright lines
             # Source text layers sometimes carry control characters (thin-space markers); keep them out of spans.
-            txt = " ".join(_CTRL_CHARS.sub(" ", " ".join(s["text"].strip() for s in parts)).split())
+            txt = " ".join("".join(c["c"] for c in trimmed).split())
             if not txt:
                 continue
-            ux0 = min(s["bbox"][0] for s in parts)
-            uy0 = min(s["bbox"][1] for s in parts)
-            ux1 = max(s["bbox"][2] for s in parts)
-            uy1 = max(s["bbox"][3] for s in parts)
+            if trimmed is chars:
+                ux0 = min(s["bbox"][0] for s in parts)
+                uy0 = min(s["bbox"][1] for s in parts)
+                ux1 = max(s["bbox"][2] for s in parts)
+                uy1 = max(s["bbox"][3] for s in parts)
+            else:  # the stray marks went: the box spans what is left (full line height kept)
+                ink = [c for c in trimmed if not c["c"].isspace()]
+                ux0, ux1 = min(c["bbox"][0] for c in ink), max(c["bbox"][2] for c in ink)
+                uy0 = min(s["bbox"][1] for s in parts)
+                uy1 = max(s["bbox"][3] for s in parts)
             if rot_matrix is not None:
                 ux0, uy0, ux1, uy1 = tuple(pymupdf.Rect(ux0, uy0, ux1, uy1) * rot_matrix)
             bx0, by0, bx1, by1 = ux0 * scale, uy0 * scale, ux1 * scale, uy1 * scale

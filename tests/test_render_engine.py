@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "tools" / "src"
@@ -266,6 +266,22 @@ class TestRenderEngine(unittest.TestCase):
         self.assertFalse(any("OVERFLOW" in w for w in layout["_warnings"]), layout["_warnings"])
         ink_cols = np.where((layout["_pixels"][95:125, :] < 128).any(axis=0))[0]
         self.assertLess(int(ink_cols[ink_cols < 104].max()), 104, "squeezed text must stay left of the wall")
+
+    def test_flat_manual_box_holds_one_row_at_the_label_height(self) -> None:
+        # a label added with a manual box (no span under it) as tall as the English capitals it replaces
+        layout = self._render_labels([{"id": "T1", "box": [40, 100, 300, 150], "text": "Tốc độ mòn"}], [])
+        rec = layout["translated"][0]
+        self.assertEqual(rec["lines"], 1)
+        self.assertGreaterEqual(rec["size_px"], 32)
+
+    def test_text_colour_is_sampled_from_the_stroke_cores(self) -> None:
+        # small black type on a scan, in a loose manual box: grey rims outnumber the dark stroke cores
+        im = Image.new("RGB", (400, 120), (240, 240, 240))
+        font = ImageFont.truetype(str(REPO_ROOT / "tools" / "assets" / "fonts" / "NotoSans-Regular.ttf"), 20)
+        ImageDraw.Draw(im).text((60, 40), "WEAR RATE", font=font, fill=(0, 0, 0))
+        im = im.filter(ImageFilter.GaussianBlur(0.5))
+        _, _, _, fg = _sample_ring_and_mode(np.asarray(im), (46, 34, 181, 76), None)
+        self.assertLess(max(fg), 40, "thin strokes' grey rims must not make the text colour grey")
 
     def test_one_row_source_label_is_not_wrapped(self) -> None:
         self.assertTrue(_single_source_row([[40, 100, 80, 144], [90, 102, 160, 140]]))
