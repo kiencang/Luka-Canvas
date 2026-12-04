@@ -109,7 +109,7 @@ Chế độ `run` (chỉ render) đọc vùng chữ đóng băng, nên bỏ qua 
 
 Mỗi trang của `core` có một danh sách **vùng bắt buộc phải dịch**: `{"box": [x1,y1,x2,y2], "text": "<chữ tiếng Anh đúng>", "src": "<nguồn>"}`, tọa độ pixel 250 DPI. Đáp án nằm ngoài thư mục đóng băng; `meta.json` lưu `required_hash`, và `compare` từ chối so hai lần chạy khác đáp án.
 
-Cách lập (đã làm cho 23 trang, 1235 vùng; làm lại như vậy khi thêm trang):
+Cách lập (đã làm cho 24 trang, 1278 vùng; làm lại như vậy khi thêm trang):
 1. `python dev\bench.py seed-required <thư mục>`: tạo bản nháp từ bản dịch đã kiểm tra. Mỗi mục thành một vùng, mỗi vùng khớp `repeat` thành một vùng; mục `box` thủ công để trống chữ (`todo`).
 2. Điền chữ tiếng Anh **đúng** (không chép chữ OCR rác) cho mọi vùng `todo` và mọi vùng gieo từ chữ rác.
 3. Rà các vùng chữ trong `page_XXXX_ai.txt` chưa được phủ và **xem ảnh trang** để thêm chữ bị sót hoàn toàn (nhãn không có trong lớp chữ, nhãn chéo, chữ trong icon). Không đưa vào: mã, ký hiệu, số, đơn vị, logo, chữ in trên thân sản phẩm.
@@ -141,9 +141,42 @@ Khi buộc phải đổi dữ liệu vào (prepare mới làm đổi ID vùng ch
 
 ## 7. Kết quả chính thức (bộ đo `dev\bench.py`)
 
-### 7.0a Mốc hiện hành: `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
+### 7.0b Mốc hiện hành: `core-r4` (nhãn xoay dịch bằng `span_ids`, trang đối chứng, chỉ số xóa)
 
-Từ đây so mọi thay đổi với `core-r3_<HEAD>`. Engine của c1a82bc giống hệt 690842b.
+Từ đây so mọi thay đổi với `core-r4_<HEAD>`. Dữ liệu `r4` (2026-12-04):
+- NASA prepare lại bằng v0.6.0 thành `suite-core
+asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang vùng chữ mới (`remap_lost` 0). Nhãn dọc p54 chuyển từ khung thủ công sang `span_ids`, thêm mục cho 3 nhãn chéo. p79 dịch mới: nhãn chéo 75°, nhãn chéo hai dòng, nhãn trục dọc hai dòng, đoạn văn hai cột. Đáp án p79: 43 vùng. `core` có 1278 vùng đáp án.
+- 6 trang scan quân đội (`army08`, `army11`) làm trang đối chứng: `rotated_spans` phải bằng 0.
+
+| Kết quả | shrunk | OVERFLOW | TINY | outside_px | untranslated | required_unspanned | required_uncovered | erase_residue | erase_damage | Kiểm tra | Lỗi mở (xfail) |
+| :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | :-: | :-: |
+| `core-r4_2f4faf8` (v0.6.0, render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | — | — | 16/24² | 3 còn hỏng |
+| `core-r4_2f4faf8_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_2f4faf8_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | — | — | 21/29² | 7 còn hỏng |
+| `core-r4_46d18b6` (render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 11 | 20 | 26/26 | 5 còn hỏng |
+| `core-r4_46d18b6_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_46d18b6_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 9 | 20 | 32/32 | 9 còn hỏng |
+
+¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
+² Mã v0.6.0 không ghi `bold`/`lines` vào `layout.json`, nên 8 kiểm tra `item_style` hỏng ở trường đó (góc và cỡ đều đạt), và không có ảnh sau bước xóa nên không có `erase_*`.
+
+Ba tiêu chí mới và điều chúng tìm ra (`2f4faf8 → 46d18b6`):
+- **Mực sót và hư hại khi xóa** (`erase_residue`, `erase_damage`, đo trên ảnh sau bước xóa, trước khi vẽ chữ Việt). Đã kiểm bằng mắt từng mục bị báo:
+  - JIS p5: mảnh `F+` còn lại sau khi xóa `AF+Adjustable Stroke` trên bản vẽ (lỗi mở).
+  - NASA p54: 13 mục tô mảng xám phẳng lên nền chấm và dải gạch chéo (`VÙNG HƯ HẠI BỀ MẶT…`, `VÙNG TUỔI THỌ TĂNG CAO`, `TỐC ĐỘ MÒN`), dải chú thích trên giấy scan sáng hơn nền. NASA p23: 3 chú thích. Đây là lỗi mở cũ, nay có số đo.
+  - JIS p6, p10 ở chế độ `run`: nửa vòng số khoanh tròn còn sót, vì vùng chữ đóng băng chép số khoanh vào nhãn. Ở `--e2e` (số khoanh giữ nguyên ảnh) bằng 0, nên kiểm tra cứng chỉ chấm ở `--e2e`.
+  - **Lỗi thật của v0.6.0, đã sửa trong 46d18b6:** NASA p79, xóa nhãn chéo hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` xóa luôn một đoạn dài nét đứt của đường cong chạy sát nhãn (nét gạch có cỡ như ký tự). Nay nét dẹt (dài theo hướng nhãn, mỏng theo chiều ngang nhãn so với chiều cao chữ) được giữ. Chỉ số nhãn chéo của `erase_damage` báo 1 trên ảnh xóa của mã cũ và 0 trên mã mới. Còn lại: nét đứt nay chạm phần trên chữ `TƯƠNG ĐƯƠNG` của bản dịch; một mảnh gạch dính đầu lưới ở đầu dưới nhãn vẫn bị xóa.
+  - Đã thử và bỏ khi hiệu chỉnh: so độ lệch chuẩn của chỗ tô với giấy quanh đó, so hạt cao tần, so tông màu ở mép vùng xóa. Cả ba báo nhầm hàng loạt trên bảng JIS/AirTAC chữ gốc (dòng nền xám xen trắng, đường kẻ bảng).
+- **Kiểu chữ của nhãn xoay** (`item_style`): 3 nhãn chéo p54, nhãn chéo 75° và nhãn chéo hai dòng p79 (góc, cỡ 36–50, không đậm, số dòng), nhãn dọc hai/ba dòng p54, nhãn trục dọc hai dòng p79.
+- **Độ chính xác của prepare:** `rotated_spans` = 0 trên cả 6 trang đối chứng ở `_prep` và `_e2e`. `extra_spans` (tham khảo) 330.
+
+So sánh `2f4faf8 → 46d18b6`: render và `_e2e` chỉ đổi ảnh NASA p79 (nét đứt được giữ, đã xem), `_prep` không đổi; 0 chỉ số xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. Lượt ứng viên đầu báo `SLOWER` (prepare JIS 103 → 178 giây) do máy bận: đo riêng prepare AirTAC 12,5 giây cả hai mã, render JIS 32,9 (v0.6.0) / 34,7 (mới) / 36,3 giây (mới, chế độ bench ghi thêm ảnh sau bước xóa).
+
+`outside_changed_px` 396 (r3: 114) chủ yếu từ NASA p79 (274 px): dấu thanh dòng đầu của đoạn văn nhô trên khung và đầu dưới của nhãn chéo vẽ ra ngoài khung thẳng trục của nó, giống trường hợp t08 trong mục 3.
+
+### 7.0a Mốc `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
+
+Mốc trước `core-r4`. Engine của c1a82bc giống hệt 690842b.
 
 | Kết quả | shrunk | OVERFLOW | TINY | outside_px | untranslated | required_unspanned | required_uncovered | Kiểm tra | Lỗi mở (xfail) |
 | :-- | --: | --: | --: | --: | --: | --: | --: | :-: | :-: |
