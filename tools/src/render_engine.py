@@ -1432,12 +1432,16 @@ def render_page(
         if it["eff_mode"] == "slant":
             erase_slanted_glyphs(arr, orig_arr, it["rbox"], _slant_angle(it["rotate"]), it["bg_rgb"])
             continue
-        if it["eff_mode"] == "texture":
+        # On a drawing (stroke_mask outside table cells), erase letter by letter too: painting every text-coloured
+        # pixel of the box cuts the extension, dimension and leader lines running through the label.
+        letterwise = it["eff_mode"] == "texture" or (
+            it["eff_mode"] == "stroke_mask" and it.get("bg_mode") == "auto" and it["span_ids"] and not it["in_cell"])
+        if letterwise:
             src = [spans_by_id[sid] for sid in it["span_ids"] if sid in spans_by_id]
             sizes = [int((sp.get("style") or {}).get("size_px") or 0) for sp in src]
             glyph_px = int(np.median([v for v in sizes if v > 0])) if any(sizes) else 24
             if erase_glyphs_textured(arr, orig_arr, it["box"], it["bg_rgb"], it["fg_rgb"], glyph_px,
-                                     [sp["box"] for sp in src]):
+                                     [sp["box"] for sp in src], colour_ink=it["eff_mode"] == "stroke_mask"):
                 continue
             it["eff_mode"] = it["fill_mode"]  # letters not found apart from the drawing: fill as before
         _erase_box(

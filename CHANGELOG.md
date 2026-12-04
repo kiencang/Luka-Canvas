@@ -7,7 +7,12 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 - **Xóa chữ trên trang scan không còn để lại mảng tô phẳng và không cắt đường cong:** trước đây mỗi nhãn được xóa bằng một màu (hoặc dải chuyển màu) phủ cả khung. Trên giấy scan có hạt, chỗ xóa hiện thành mảng nhẵn khác hẳn nền. Trên nền chấm (NASA p54), mọi chấm trong khung mất sạch, đường cong và trục đi qua nhãn bị cắt.
   - **Nay:** khi giấy quanh nhãn có hạt scan, bộ vẽ chỉ xóa nét chữ, cả viền mờ của chữ, rồi vá mỗi chỗ bằng một mảng nền sạch cùng tông lấy ngay cạnh đó. Hạt giấy, chấm lưới, đường cong và đường kẻ được giữ nguyên.
   - **Giữ nguyên cách cũ khi:** nhãn nằm trên giấy trắng (trang số, bảng catalog), người dịch chỉ định `bg_mode`, hoặc không tách được chữ khỏi hình vẽ (chữ dính liền đường cong). Trường hợp cuối vẫn tô như cũ để chữ chắc chắn mất.
-  - **Kết quả:** NASA p54: 15/19 nhãn dùng cách xóa mới, `erase_damage` 2 → 0. Không trang nào khác trong bộ `core` đổi ảnh.
+  - **Kết quả:** NASA p54: 15/19 nhãn dùng cách xóa mới, `erase_damage` 2 → 0.
+- **Xóa nhãn trên bản vẽ không còn cắt đứt đường gióng, đường kích thước và đường dẫn chú thích:** nhãn nằm giữa nét vẽ (chế độ `stroke_mask`) trước đây bị xóa bằng cách tô mọi điểm ảnh cùng màu chữ trong khung. Mọi đường kẻ đen chạy qua nhãn đều đứt một đoạn: đường gióng dọc qua `Adjustable Stroke` (JIS p5), đường dẫn chéo của `Thru.hole` (JIS p13), đường dẫn ở AirTAC p9.
+  - **Nay:** nhãn trên bản vẽ cũng được xóa theo từng chữ. Đường thẳng dài hơn mọi chữ và chạy ra ngoài nhãn được tách ra trước. Đường dẫn chéo dính vào chữ được nhận theo đoạn thẳng nó vẽ ngay sát nhãn. Nét màu (đường tâm xanh, đỏ) không bị coi là chữ.
+  - Chữ nằm đúng khe giữa hai vùng chữ OCR (OCR tách dòng tại đường gióng) cũng được xóa.
+  - Nhãn trong ô bảng giữ cách cũ.
+  - **Kết quả:** JIS p5 mục còn mực sót 5 → 3. Đường kẻ qua nhãn liền mạch trên JIS p5, p13, p14 và AirTAC p9.
 - **Xóa nhãn chéo không còn xóa nét đứt của đường cong biểu đồ:** ở NASA p79, nét đứt chạy sát nhãn hai dòng `COMPARABLE LIFE / FOR ROTATING BEARINGS` nằm trong dải xóa và có cỡ như một ký tự, nên bị xóa mất một đoạn dài. Nay nét dẹt (dài theo hướng nhãn, mỏng theo chiều ngang nhãn so với chiều cao chữ) được giữ lại; chữ, kể cả dấu gạch nối, vẫn bị xóa. Phát hiện nhờ chỉ số `erase_damage` mới của benchmark.
 
 ### Added (benchmark, chỉ dành cho phát triển)
