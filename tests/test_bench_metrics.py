@@ -18,6 +18,12 @@ for p in (REPO_ROOT / "dev", REPO_ROOT / "tools" / "src"):
 
 import bench  # noqa: E402
 
+try:  # the benchmark is a development tool: its erase metrics need SciPy, which the build/CI env does not install
+    import scipy  # noqa: F401
+    HAVE_SCIPY = True
+except ImportError:
+    HAVE_SCIPY = False
+
 
 def _page(tmp: Path, orig: np.ndarray, erased: np.ndarray, items: list[dict]) -> Path:
     (tmp / "pages").mkdir()
@@ -33,6 +39,7 @@ def _item(box: list[int], **kw) -> dict:
             "fg_rgb": [0, 0, 0], "src_boxes": [box], **kw}
 
 
+@unittest.skipUnless(HAVE_SCIPY, "SciPy not installed (benchmark-only dependency)")
 class TestEraseMetrics(unittest.TestCase):
     def test_leftover_glyph_counts_and_a_crossing_line_does_not(self) -> None:
         orig = np.full((200, 400), 255, dtype=np.uint8)
