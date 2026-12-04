@@ -998,6 +998,9 @@ _MIN_ROW_GAP_PX = 150.0
 _BOX_CLAIM_COVERAGE = 0.5
 # Share of ink-like pixels (outside the item's own spans) above which a flat fill would damage a picture.
 _FOREIGN_INK_RATIO = 0.03
+# Below that, a little foreign ink (a leader or dimension line crossing a label) is still cut by a flat fill:
+# erase such labels letter by letter, keeping the fill only as the fallback.
+_LINE_INK_RATIO = 0.002
 # Two drawn texts collide when their ink rectangles overlap by this share of the smaller one.
 _INK_COLLISION_SHARE = 0.2
 # Furthest a label may grow sideways (px at 250 DPI) when its translation would otherwise have to shrink.
@@ -1392,19 +1395,23 @@ def render_page(
                     final_box = (ex1, ey1, ex2, ey2)
 
         eff_mode = det_mode if it["bg_mode"] == "auto" else it["bg_mode"]
+        fill_mode = None
         # Never flat-fill over a picture: if the area outside the item's own source spans holds real ink (figure,
         # photo, CAD strokes), erase only text-coloured strokes instead of painting the whole box.
         if it["bg_mode"] == "auto" and eff_mode == "solid" and it["span_ids"]:
             owned = [spans_by_id[sid]["box"] for sid in it["span_ids"] if sid in spans_by_id]
-            if _foreign_ink_ratio(orig_arr, final_box, owned, bg_rgb) > _FOREIGN_INK_RATIO:
+            foreign = _foreign_ink_ratio(orig_arr, final_box, owned, bg_rgb)
+            if foreign > _FOREIGN_INK_RATIO:
                 eff_mode = "stroke_mask"
+            elif foreign > _LINE_INK_RATIO and snapped_cell is None:
+                eff_mode, fill_mode = "stroke_mask", "solid"  # letter by letter, else the flat fill as before
         # Re-sample gradient endpoints on final_box when a horizontal/vertical banner expanded wider than base_box
         if eff_mode in ("gradient_h", "gradient_v") and final_box != sample_box:
             _, bg_rgb, bot_rgb, _ = _sample_ring_and_mode(orig_arr, final_box, fg_rgb, clip_bounds=sample_clip)
 
         # On scan grain or a stipple field a fill over the whole box shows as a flat patch and cuts chart curves:
         # erase only the letters there and refill them from the background beside them.
-        fill_mode = eff_mode
+        fill_mode = fill_mode or eff_mode
         if (it["bg_mode"] == "auto" and eff_mode != "slant" and it["span_ids"]
                 and textured_background(orig_arr, final_box, bg_rgb, fg_rgb)):
             eff_mode = "texture"

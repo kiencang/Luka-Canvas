@@ -74,6 +74,16 @@ class TestEraseMetrics(unittest.TestCase):
         self.assertEqual(good["erase_damage"], 0)
         self.assertEqual(bad["erase_damage"], 1)
 
+    def test_small_thin_type_erased_cleanly_is_no_damage(self) -> None:
+        orig = np.full((200, 400), 255, dtype=np.uint8)
+        for x in range(100, 290, 4):  # thin letter strokes of small type: 1 px wide, 9 px tall, anti-aliased
+            orig[95:104, x] = 60
+            orig[95:104, x + 1] = 200
+        erased = np.full_like(orig, 255)
+        with tempfile.TemporaryDirectory() as t:
+            m = bench._erase_metrics(_page(Path(t), orig, erased, [_item([98, 93, 292, 106])]), 1)
+        self.assertEqual(m["erase_damage"], 0)
+
     def test_engine_without_erased_page_gives_no_value(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             self.assertEqual(bench._erase_metrics(Path(t), 1), {})

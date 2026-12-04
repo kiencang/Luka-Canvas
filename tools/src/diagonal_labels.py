@@ -323,8 +323,9 @@ def _off_line_specks(dark: np.ndarray) -> np.ndarray:
     return out
 
 
-def _components(mask: np.ndarray) -> tuple[np.ndarray, int]:
-    """4-connected component labels of a boolean mask (0 = background), via union-find over row runs."""
+def _components(mask: np.ndarray, diagonal: bool = False) -> tuple[np.ndarray, int]:
+    """4-connected (8-connected with `diagonal`) component labels of a boolean mask (0 = background), via union-find
+    over row runs."""
     h, w = mask.shape
     labels = np.zeros((h, w), dtype=np.int32)
     parent = [0]
@@ -345,10 +346,10 @@ def _components(mask: np.ndarray) -> tuple[np.ndarray, int]:
         for x0, x1 in zip(np.nonzero(d == 1)[0].tolist(), np.nonzero(d == -1)[0].tolist(), strict=True):
             lab = len(parent)
             parent.append(lab)
-            while j < len(prev) and prev[j][1] <= x0:
+            while j < len(prev) and prev[j][1] + diagonal <= x0:
                 j += 1
             k = j
-            while k < len(prev) and prev[k][0] < x1:
+            while k < len(prev) and prev[k][0] < x1 + diagonal:
                 ra, rb = find(lab), find(prev[k][2])
                 if ra != rb:
                     parent[max(ra, rb)] = min(ra, rb)

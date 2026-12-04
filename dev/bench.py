@@ -535,11 +535,17 @@ def _erase_metrics(wd: Path, page: int, detail: list[tuple[str, str, float]] | N
             lab_b, nb = ndimage.label(glyphs, structure=np.ones((3, 3)))
             if nb:  # glyph strokes, not stipple dots or scan specks (<= 16 px)
                 sz = ndimage.sum(np.ones_like(lab_b), lab_b, np.arange(1, nb + 1))
-                glyphs = np.isin(lab_b, np.nonzero(sz > 16)[0] + 1)
+                # small, thin type breaks at the mid threshold into strokes of a few px: inside the spans an
+                # elongated bit (a dot or speck is compact) is a letter stroke too
+                line = min(b[3] - b[1] for b in it["src_boxes"])
+                ext = np.array([max(s[0].stop - s[0].start, s[1].stop - s[1].start) for s in ndimage.find_objects(lab_b)])
+                in_reg = ndimage.sum(reg, lab_b, np.arange(1, nb + 1)) == sz
+                glyphs = np.isin(lab_b, np.nonzero((sz > 16) | (in_reg & (ext >= max(6, 0.4 * line))))[0] + 1)
                 # with the faint rims and hairlines of scanned letters, which a clean erase removes too: lighter ink
                 # connected to a glyph stroke, close to it
                 faint = (o < bg - 0.15 * (bg - fg) if fg < bg else o > bg + 0.15 * (fg - bg)) & area
                 faint &= ndimage.binary_dilation(glyphs, iterations=6)  # not a whole stipple field linked up
+                faint &= glyphs | ~ink_o  # only lighter rims: a dark drawing line touching a letter is no part of it
                 lab_f, nf = ndimage.label(faint, structure=np.ones((3, 3)))
                 if nf:
                     glyphs |= np.isin(lab_f, np.unique(lab_f[glyphs & faint]))

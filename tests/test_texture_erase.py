@@ -125,6 +125,23 @@ class TestTextureErase(unittest.TestCase):
         near_lines[95:102, :] = True
         self.assertLess((after[letters & ~near_lines] < 128).mean(), 0.05)
 
+    def test_small_label_with_a_leader_line_goes_whole_and_the_leader_stays(self) -> None:
+        img = Image.new("RGB", (400, 120), (255, 255, 255))
+        d = ImageDraw.Draw(img)
+        # small type of thin, anti-aliased strokes, lighter than the text colour sampled for the label
+        d.text((60, 50), "Analog monitor connector (CN5)", font=ImageFont.truetype(str(FONT), 10), fill=(70, 70, 70))
+        letters = np.asarray(img).mean(axis=2) < 200
+        d.line([(250, 58), (330, 58)], fill=(35, 31, 32), width=1)  # the leader starts inside the label's box
+        page = np.asarray(img).copy()
+        arr = page.copy()
+        ys, xs = np.nonzero(letters)
+        span = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+        self.assertTrue(erase_glyphs_textured(arr, page, (span[0] - 2, span[1] - 4, 275, span[3] + 4),
+                                              (255, 255, 255), (35, 31, 32), 13, [span], colour_ink=True))
+        after = arr.mean(axis=2)
+        self.assertGreater((after[58, 252:330] < 128).mean(), 0.95)  # the leader is whole
+        self.assertLess((after[letters] < 200).mean(), 0.03)  # thin small letters leave no bits behind
+
 
 if __name__ == "__main__":
     unittest.main()

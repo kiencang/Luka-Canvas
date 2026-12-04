@@ -107,7 +107,8 @@ def erase_glyphs_textured(
     `colour_ink` is for a drawing on clean paper: only pixels on the text-colour-to-paper axis are ink (coloured CAD
     lines stay), and straight drawing lines running through the label (longer than any letter) are set apart first
     and stay, so letters touching them are still found. Returns False (nothing changed) when no letter blob is found, or most of the ink inside
-    the spans is not, so the caller can fall back to a fill.
+    the spans is not, so the caller can fall back to a fill. With `colour_ink` every blob lying wholly inside the box
+    goes too (a letter the OCR span missed, a tall bracket), as a fill would: only lines running on out of it stay.
     """
     h, w = orig.shape[:2]
     x1, y1, x2, y2 = box
@@ -120,7 +121,8 @@ def erase_glyphs_textured(
         return False  # light text on a dark ground (or no contrast): left to the fill modes
     # scanned strokes are blurred: half the contrast cuts thin parts of a letter off into speck-sized bits that
     # would stay behind as grey fragments; 40 % of the way to the ink keeps each letter whole
-    ink = gray < bg - 0.4 * (bg - fg)
+    # on clean drawing paper there is no grain to confuse: a lower threshold keeps small, thin type in one piece
+    ink = gray < bg - (0.25 if colour_ink else 0.4) * (bg - fg)
     if colour_ink:  # off the text-colour-to-paper axis: a coloured drawing line, not ink of the text
         f, b = np.array(fg_rgb, dtype=np.float32), np.array(bg_rgb, dtype=np.float32)
         axis = (b - f) / max(1.0, float(np.linalg.norm(b - f)))
@@ -166,19 +168,40 @@ def erase_glyphs_textured(
     # where a blob somewhat bigger (two dots run together) is a dot too. Lowercase letters and the bits of a broken
     # bracket are bigger, and a fine screen of specks beside a hyphen does not make it a dot
     dot_ids = np.zeros(len(sizes), dtype=bool)
-    dot_ids[[lab for lab, e in exts.items() if e < 0.25 * glyph_px and sizes[lab] > SPECK_MAX_PX]] = True
+    if not colour_ink:  # clean drawing paper has no stipple: there every bit inside the spans is text
+        dot_ids[[lab for lab, e in exts.items() if e < 0.25 * glyph_px and sizes[lab] > SPECK_MAX_PX]] = True
     dots = (labels > 0) & dot_ids[labels]
     small = (labels > 0) & (sizes[labels] <= SPECK_MAX_PX) | dots  # everything a stipple field or dot screen is made of
-    bg_small = float(small[~inside].mean()) if (~inside).any() else 0.0  # dot density of the surroundings
+    # dot density of the surroundings (none on a drawing: small text and hatching nearby are no stipple)
+    bg_small = float(small[~inside].mean()) if (~inside).any() and not colour_ink else 0.0
     close = _grow(inside, max(6, glyph_px // 2))  # where a line entering the text is judged
+    if colour_ink:
+        # blobs lying wholly inside the box go as a fill would take them (a letter the OCR span missed, a tall
+        # bracket), judged on 8-connected groups: a thin diagonal leader breaks into 4-connected stair steps, and a
+        # group touching a drawing line is the rest of that line (a leader bending off it)
+        g8, n8 = _components(ink & ~lines, diagonal=True)
+        gy, gx = np.nonzero(g8)
+        gid = g8[gy, gx]
+        lo_y, hi_y = np.full(n8, h), np.full(n8, -1)
+        lo_x, hi_x = np.full(n8, w), np.full(n8, -1)
+        np.minimum.at(lo_y, gid, gy + cy1)
+        np.maximum.at(hi_y, gid, gy + cy1)
+        np.minimum.at(lo_x, gid, gx + cx1)
+        np.maximum.at(hi_x, gid, gx + cx1)
+        boxed = (lo_y >= y1 - 2) & (hi_y < y2 + 2) & (lo_x >= x1 - 2) & (hi_x < x2 + 2)
+        boxed[np.unique(g8[_grow(lines, 1) & (g8 > 0)])] = False
+        boxed[0] = False
     for cy, cx, lab in comps:
+        if colour_ink and boxed[g8[cy[0], cx[0]]]:
+            erase[cy, cx] = True
+            continue
         if sizes[lab] <= SPECK_MAX_PX:
             # a speck of the background, unless a bit of a thin symbol (x, comma, dot) of the text on plain paper
             r = max(4, glyph_px // 2)
             ny1, ny2, nx1, nx2 = max(0, cy.min() - r), cy.max() + r + 1, max(0, cx.min() - r), cx.max() + r + 1
             out_w = ~inside[ny1:ny2, nx1:nx2]  # the background beside the text tells a dot field from plain paper
-            bgd = (small[ny1:ny2, nx1:nx2][out_w].mean() if out_w.mean() >= 0.4 else bg_small)
-            if sizes[lab] < 4 or inside[cy, cx].mean() < 0.9 or bgd > 0.01:
+            bgd = (small[ny1:ny2, nx1:nx2][out_w].mean() if out_w.mean() >= 0.4 and not colour_ink else bg_small)
+            if (sizes[lab] < 4 and not colour_ink) or inside[cy, cx].mean() < 0.9 or bgd > 0.01:
                 continue
             erase[cy, cx] = True
             continue
