@@ -3,6 +3,8 @@
 Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** sẽ được ghi lại trong tệp này.
 
 ## [Unreleased]
+
+## [0.6.1] - 2026-12-04
 ### Fixed
 - **Xóa chữ trên trang scan không còn để lại mảng tô phẳng và không cắt đường cong:** trước đây mỗi nhãn được xóa bằng một màu (hoặc dải chuyển màu) phủ cả khung. Trên giấy scan có hạt, chỗ xóa hiện thành mảng nhẵn khác hẳn nền. Trên nền chấm (NASA p54), mọi chấm trong khung mất sạch, đường cong và trục đi qua nhãn bị cắt.
   - **Nay:** khi giấy quanh nhãn có hạt scan, bộ vẽ chỉ xóa nét chữ, cả viền mờ của chữ, rồi vá mỗi chỗ bằng một mảng nền sạch cùng tông lấy ngay cạnh đó. Hạt giấy, chấm lưới, đường cong và đường kẻ được giữ nguyên.

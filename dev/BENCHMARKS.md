@@ -159,6 +159,9 @@ asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang v�
 | `core-r4_5367e8c` (render; bộ đo mới³) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 12 | 1 | 26/26 | 5 còn hỏng |
 | `core-r4_5367e8c_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
 | `core-r4_5367e8c_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 10 | 1 | 32/32 | 9 còn hỏng |
+| `core-r4_c892455` (render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 10 | 1 | 26/26 | 5 còn hỏng |
+| `core-r4_c892455_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_c892455_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 8 | 1 | 32/32 | 9 còn hỏng |
 
 ¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
 ³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 3 (còn NASA p54 N7, N11 tô phẳng trên nền chấm và Misumi p2), `erase_residue` 11. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
@@ -182,6 +185,10 @@ Xóa chữ theo nét trên nền scan (`46d18b6 → 5367e8c`): chỉ NASA p54 đ
 - **Tốt lên:** không còn mảng xám/trắng phẳng. Lưới chấm, cột caro, trục và đường cong đi qua nhãn N11/N12 được giữ; hạt giấy liền qua chỗ xóa ở các chú thích; ký hiệu nhỏ `(mm)` và dấu phẩy cũng được xóa.
 - **Còn lại:** N7 `REGION OF INCREASED LIFE` để lại vệt nhạt hình chữ vì chấm mịn quanh chữ được vá bằng nền sáng hơn. N11 còn một mảnh chữ `L` dính liền cột caro, và phần cột caro sát chữ bị khuyết. `erase_residue` p54 tăng 1 → 2: thêm đoạn đường viền dọc trong khung N7. Giữ lại là đúng (cách tô cũ xóa mất nó), nhưng chỉ số vẫn đếm.
 - **Đã thử và bỏ:** mở hình thái 1 px để tách chữ khỏi lưới mịn (làm vỡ nét chữ mảnh, mực sót tăng); lấy mẫu nền ngẫu nhiên khi không tìm được mảng sạch (vẽ lại hình chữ bằng tông lưới xám).
+
+Xóa nhãn trên bản vẽ theo từng chữ (`5367e8c → c892455`): 6 trang đổi ảnh ở render và `_e2e` (JIS p5, p13, p14, AirTAC p9, Misumi p2 và NASA p54 vài điểm ảnh), `_prep` không đổi, 0 chỉ số xấu đi, 0 kiểm tra hồi quy, 0 `SLOWER`. `erase_residue` 12 → 10 (JIS p5 5 → 3). Đã xem từng vùng đổi: đường gióng dọc qua `Adjustable Stroke` (p5), đường dẫn chéo của `Thru.hole` (p13) và đường dẫn ở AirTAC p9 nay liền mạch, chữ vẫn sạch. Misumi p2 và NASA p54 không thấy khác biệt.
+- **Lượt ứng viên giữa chừng (5dbca57) bị chặn nhờ bench:** kiểm tra cứng `erase_residue` hỏng ở JHF p42 (mực sót 22 412 px). Tiêu đề chữ trắng trên dải xanh bị xóa như chữ tối, để lại các khối quanh chữ. Sửa trong c892455: chữ sáng trên nền tối giữ cách tô cũ, kèm test.
+- **Còn lại:** JIS p5 `AF+Adjustable Stroke` còn chóp trên chữ `S` dính đầu đường gióng; mẩu chữ `r` sát đường gióng ở C2.
 
 ### 7.0a Mốc `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
 
