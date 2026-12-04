@@ -165,6 +165,9 @@ asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang v�
 | `core-r4_e4b132d` (render; bộ đo mới⁴) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 11 | 0 | 26/26 | 4 còn hỏng |
 | `core-r4_e4b132d_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
 | `core-r4_e4b132d_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 9 | 0 | 32/32 | 8 còn hỏng |
+| `core-r4_10f4638` (render) | 8 | 0 | 5 | 396 | 31 | 29¹ | 12 | 12 | 0 | 26/26 | 4 còn hỏng |
+| `core-r4_10f4638_prep` | — | — | — | — | — | 6 | — | — | — | 10/10 | 4 còn hỏng |
+| `core-r4_10f4638_e2e` | 8 | 0 | 5 | 400 | 31 | 6 | 11 | 9 | 0 | 32/32 | 8 còn hỏng |
 
 ¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
 ³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 3 (còn NASA p54 N7, N11 tô phẳng trên nền chấm và Misumi p2), `erase_residue` 11. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
@@ -202,6 +205,12 @@ Nhãn có leader lọt vào khung xóa theo từng chữ (`c892455 → e4b132d`,
   - Lượt hai xóa mọi nét nằm trọn trong khung. Nó cắt leader chéo `Thru.hole` vì leader mảnh 1 px bị tách thành từng bậc 4-liên thông; sửa bằng nhóm 8-liên thông và bỏ qua nhóm chạm đường kẻ.
   - Lượt ở 1916b7b làm render NASA chậm 10 → 15 giây: hai đoạn văn scan lớn ở p79 đi đường xóa từng chữ (1,5 giây mỗi đoạn) mà vẫn sót chữ `d` ở mép khung. e4b132d giữ cách tô phẳng cho đoạn văn.
 - **Còn lại:** JIS p11 hình bàn tay cạnh đoạn văn vẫn mất phần cổ tay như v0.6.1 (đoạn văn giữ cách tô phẳng). JIS p8 chữ `n` cuối dòng nằm ngoài vùng chữ OCR và lấn quá mép khung nên vẫn sót.
+
+Nhãn `box` thủ công xóa như nhãn có vùng chữ, cắt ký tự rác của lớp OCR cũ (`e4b132d → 10f4638`, v0.6.3): 5 trang đổi ảnh ở render, 6 ở `_e2e` (thêm AirTAC p3), `_prep` không đổi, 0 kiểm tra hồi quy, 0 `SLOWER`. Bộ `native` không đổi (0 trang đổi ảnh, 3/3). Đã xem từng vùng đổi:
+- **Tốt lên:** NASA p54, 4 nhãn chữ dọc khoanh `box` (`% MÀNG DẦU`, `TỐC ĐỘ MÒN (g/1000 vòng)`, hai nhãn `VÙNG…`) không còn mảng xám phẳng: nền chấm, dải gạch chéo và dải xám giữ nguyên, chữ đen thay vì xám. `TỐC ĐỘ MÒN` 22 → 44 px (khung dẹt giữ một dòng). `VÙNG TUỔI THỌ TĂNG CAO` (`_e2e`, prepare mới) vẽ đúng trên dải trắng thay vì lấn trái lên nền chấm, vì vùng chữ không còn ký tự rác `'"''`. JHF p42 (11 vùng), JHF p9: leader và đường kích thước chạy tới nhãn khoanh `box` nay liền mạch. AirTAC p3: tiêu đề bảng `Cỡ nòng (mm)` lấy đúng màu chữ gốc `#302C28` thay vì đen.
+- `erase_residue` Misumi p2 2 → 3: bộ đo nay chấm cả nhãn `box` có vùng chữ bên trong. Mục mới (A36 `Nominal Thread Dia.`) là đường kẻ dọc của ô bảng nằm trong khung người dịch vẽ; nét chữ đã sạch, giữ đường kẻ là đúng. Nhãn `box` không chứa vùng chữ nào không được chấm (không biết đâu là chữ).
+- **Ứng viên bị loại nhờ xem bằng mắt:** thử xóa từng chữ cả nhãn `box` không có vùng chữ trên giấy trắng (JIS p7 `Washer`): mọi nét nằm trọn trong khung đều bị coi là chữ, mất cả gạch chân lẫn đầu leader. Giữ cách tô phẳng cho trường hợp này.
+- **Còn lại:** NASA p54 `TỐC ĐỘ MÒN` vẫn hơi xám và nằm trên nền chấm thay vì dải trắng của nhãn gốc (người dịch khoanh `box` vì vùng chữ `o w. : WEAR RATE` có rác chứa chữ cái, prepare không dám cắt).
 
 ### 7.0a Mốc `core-r3` (đáp án siết khung nhãn nằm trong vùng chữ)
 

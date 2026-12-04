@@ -4,6 +4,15 @@ Tất cả những thay đổi đáng chú ý của dự án **Luka-Canvas** s�
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-04
+### Fixed
+- **Nhãn dịch bằng `box` thủ công được xóa và vẽ như nhãn có `span_ids`:**
+  - **Trước:** khi nhãn không có vùng chữ và người dịch khoanh `box` (cách hướng dẫn dịch cho phép, vd sau `OcrRegion`), bộ vẽ luôn tô phẳng cả khung. Trên trang scan, nền chấm và dải xám bị thay bằng mảng màu đặc (NASA p54: 4 nhãn chữ dọc). Trên bản vẽ, đường dẫn và đường kích thước chạy qua nhãn bị cắt (JHF p42). Màu chữ lấy mẫu từ khung ra xám nhạt.
+  - **Nay:** mục `box` dùng các vùng chữ nằm trong khung (cắt theo khung) làm nguồn: lấy màu chữ gốc, xóa từng chữ trên nền scan và bản vẽ, nét vẽ giữ nguyên. Khung không chứa vùng chữ nào vẫn tô phẳng như cũ.
+- **Khung thủ công dẹt, dài giữ một dòng:** `box` cao ≥ 42 px, không có `\n` và không có vùng chữ bên trong từng bị coi là chỗ cho hai dòng, nên chữ chỉ còn nửa cỡ (NASA p54 `TỐC ĐỘ MÒN`: 22 px). Nay khung rộng ≥ 3 lần cao giữ một dòng, chữ cao bằng nhãn gốc.
+- **Màu chữ lấy mẫu từ lõi nét:** với chữ nhỏ, nét mảnh, viền mờ nhiều hơn lõi nét nên màu lấy mẫu ra xám. Nay lấy mẫu ưu tiên điểm ảnh đậm nhất.
+- **Cắt ký tự rác khỏi lớp chữ OCR cũ của PDF scan:** lớp chữ có sẵn trong PDF scan cũ đọc chấm nền và đầu đường kẻ thành ký tự rác (`'"'' 'REGION OF`). Vùng chữ rộng ra theo, nên chữ dịch bị vẽ lệch khỏi dải trắng sau nhãn (NASA p54 `VÙNG TUỔI THỌ TĂNG CAO`). Nay prepare cắt các cụm toàn ký tự rác ở hai đầu dòng (và dấu rác dính vào từ kế tiếp), kèm phần chiều rộng của chúng. Dấu câu thật (`Note:`, `'90s`, `"Quoted"`) được giữ.
+
 ## [0.6.2] - 2026-12-04
 ### Fixed
 - **Xóa nhãn trên bản vẽ chữ gốc không còn cắt cụt đường dẫn (leader):**
