@@ -161,7 +161,7 @@ asa-r4`, thêm p79. Bản dịch đóng băng p23/p54 được ánh xạ sang v�
 | `core-r4_5367e8c_e2e` | 8 | 0 | 5 | 396 | 31 | 6 | 11 | 10 | 1 | 32/32 | 9 còn hỏng |
 
 ¹ Như `r3`: chế độ `run` đọc vùng chữ đóng băng.
-³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 2 (còn NASA p54 N7, N11 tô phẳng trên nền chấm), `erase_residue` 12. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
+³ Từ 5367e8c, `erase_damage` tính viền mờ của chữ scan là chữ, và `erase_residue` bỏ chấm nền nhỏ hơn 1/4 dòng chữ. Đo lại mã 022b3a8 (engine như 46d18b6) bằng bộ đo mới: `erase_damage` 20 → 3 (còn NASA p54 N7, N11 tô phẳng trên nền chấm và Misumi p2), `erase_residue` 11. Phần chênh với cột 46d18b6 là báo nhầm của bộ đo cũ, chủ yếu viền chữ mờ ở NASA p23/p54 và bảng JIS.
 ² Mã v0.6.0 không ghi `bold`/`lines` vào `layout.json`, nên 8 kiểm tra `item_style` hỏng ở trường đó (góc và cỡ đều đạt), và không có ảnh sau bước xóa nên không có `erase_*`.
 
 Ba tiêu chí mới và điều chúng tìm ra (`2f4faf8 → 46d18b6`):
